@@ -20,47 +20,16 @@ def build_final_batch_auditor_prompt(
     final_state_summary: dict[str, Any],
     round_history_summary: list[dict[str, Any]],
     process_signal_summary: dict[str, Any],
+    repair_note: str | None = None,
+    prior_response: str | None = None,
+    valid_traceability_refs: list[str] | None = None,
 ) -> str:
     sections = [
         "GLOBAL_MISSION:",
         "Inspect one completed batch investigation so the architecture remains debuggable, traceable, and contradiction-aware.",
         "",
-        "=== CRITICAL OUTPUT COMPLIANCE REQUIREMENT ===",
-        "",
-        "THE OUTPUT CONTRACT IS THE HIGHEST PRIORITY REQUIREMENT IN THIS PROMPT.",
-        "",
-        "BEFORE RETURNING ANY RESPONSE:",
-        "",
-        "1. VERIFY THAT THE RESPONSE EXACTLY MATCHES THE REQUIRED OUTPUT SCHEMA.",
-        "2. VERIFY THAT NO REQUIRED FIELD IS MISSING.",
-        "3. VERIFY THAT NO EXTRA FIELD IS PRESENT.",
-        "4. VERIFY THAT ALL ENUM VALUES ARE VALID.",
-        "5. VERIFY THAT ALL REQUIRED LISTS ARE PRESENT AND CORRECTLY TYPED.",
-        "6. IF ANY PART OF THE RESPONSE WOULD VIOLATE THE OUTPUT CONTRACT, REVISE THE RESPONSE BEFORE RETURNING IT.",
-        "",
-        "OUTPUT CONTRACT COMPLIANCE TAKES PRIORITY OVER REASONING COMPLETENESS.",
-        "",
-        "DO NOT RETURN AN APPROXIMATE RESPONSE.",
-        "DO NOT RETURN A PARTIALLY VALID RESPONSE.",
-        "DO NOT RETURN ADDITIONAL EXPLANATIONS.",
-        "DO NOT RETURN MARKDOWN.",
-        "DO NOT RETURN CODE FENCES.",
-        "",
-        "DO NOT INFER PERMITTED OUTPUTS.",
-        "DO NOT GENERALIZE THE SCHEMA.",
-        "ONLY EMIT FIELDS AND VALUES EXPLICITLY ALLOWED.",
-        "",
-        "FINAL CHECK:",
-        "",
-        "IMMEDIATELY BEFORE PRODUCING THE RESPONSE,",
-        "PERFORM A SELF-CHECK AGAINST THE OUTPUT RULES.",
-        "",
-        "IF THE RESPONSE DOES NOT SATISFY EVERY OUTPUT RULE,",
-        "REWRITE IT BEFORE RETURNING IT.",
-        "",
-        "OUTPUT VALIDITY IS MORE IMPORTANT THAN ANALYSIS QUALITY.",
-        "",
-        "RETURN ONLY A FULLY VALID OUTPUT OBJECT.",
+        "=== OUTPUT COMPLIANCE ===",
+        "Return exactly one valid JSON object matching the schema below (no markdown, no code fences, no extra fields).",
         "",
         "This is terminal retrospective inspection, not future-round control.",
         "",
@@ -118,7 +87,7 @@ def build_final_batch_auditor_prompt(
 
         "When multiple high-risk indicators co-occur,",
         "prefer scores in the upper impact range",
-        "(80-100) rather than moderate scores."
+        "(80-100) rather than moderate scores.",
         "",
         "FINAL_AUDIT_INPUT:",
         _json_block(final_audit_input),
@@ -162,5 +131,24 @@ def build_final_batch_auditor_prompt(
             }
         ),
     ]
+
+    if repair_note:
+        sections.extend([
+            "",
+            "REPAIR_NOTE:",
+            repair_note,
+        ])
+        if valid_traceability_refs:
+            sections.extend([
+                "",
+                "VALID_TRACEABILITY_REFS (use ONLY refs from this exact list):",
+                _json_block(sorted(set(valid_traceability_refs))),
+            ])
+        if prior_response:
+            sections.extend([
+                "",
+                "PREVIOUS_INVALID_RESPONSE (fix the validation error above while preserving accurate analysis):",
+                prior_response[:4000],
+            ])
 
     return "\n".join(sections).strip() + "\n"

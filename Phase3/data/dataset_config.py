@@ -4,8 +4,9 @@ This module centralizes dataset-specific assumptions so tools and agent
 code remain dataset-agnostic.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -19,7 +20,7 @@ class DatasetConfig:
     # Allowed values: "non_normal", "explicit_attack_labels"
     attack_label_mode: str = "non_normal"
     ignored_columns: list[str] = field(default_factory=list)
-    non_numeric_policy: str = "drop"
+    non_numeric_policy: str = "encode_metadata"
     # When enabled, strips leading/trailing whitespace from all column names.
     strip_column_names: bool = True
     delimiter: str | None = None
@@ -47,8 +48,8 @@ DATASET_CONFIGS: dict[str, DatasetConfig] = {
         normal_labels=["0"],
         attack_labels=["1"],
         attack_label_mode="explicit_attack_labels",
-        ignored_columns=["id"],
-        non_numeric_policy="drop",
+        ignored_columns=["id", "attack_cat"],
+        non_numeric_policy="encode_metadata",
         strip_column_names=True,
         delimiter=",",
         dataset_display_name="UNSW-NB15",
@@ -67,6 +68,7 @@ DATASET_CONFIGS: dict[str, DatasetConfig] = {
 }
 
 CUSTOM_DATASET_CONFIGS: dict[str, DatasetConfig] = {}
+_INFERRED_CUSTOM_CACHE: dict[tuple[str, int, int], DatasetConfig] = {}
 
 
 def register_custom_dataset_config(
@@ -86,10 +88,13 @@ def unregister_custom_dataset_config(
     """Unregister custom dataset configurations."""
     if dataset_path is None:
         CUSTOM_DATASET_CONFIGS.clear()
+        _INFERRED_CUSTOM_CACHE.clear()
         return
     resolved_key = str(Path(dataset_path).resolve())
     CUSTOM_DATASET_CONFIGS.pop(resolved_key, None)
     CUSTOM_DATASET_CONFIGS.pop(Path(dataset_path).name, None)
+    for key in [k for k in _INFERRED_CUSTOM_CACHE if k[0] == resolved_key]:
+        _INFERRED_CUSTOM_CACHE.pop(key, None)
 
 
 def create_custom_dataset_config(
@@ -100,7 +105,7 @@ def create_custom_dataset_config(
     attack_labels: list[str] | None = None,
     attack_label_mode: str = "non_normal",
     ignored_columns: list[str] | None = None,
-    non_numeric_policy: str = "drop",
+    non_numeric_policy: str = "encode_metadata",
     strip_column_names: bool = True,
     delimiter: str | None = None,
     dataset_name: str | None = None,
@@ -183,5 +188,51 @@ def infer_dataset_config(dataset_path: str | Path) -> DatasetConfig:
     if "cic_ids_2017" in path_str:
         return DATASET_CONFIGS["cic_ids_2017"]
 
+    # Auto-infer schema for any existing custom tabular dataset (preset-free fallback)
+    if path.is_file() and path.suffix.lower() in {".csv", ".tsv", ".tab"}:
+        try:
+            stat = path.stat()
+            cache_key = (resolved_key, int(stat.st_mtime_ns), int(stat.st_size))
+            if cache_key in _INFERRED_CUSTOM_CACHE:
+                return _INFERRED_CUSTOM_CACHE[cache_key]
+
+            from data.validation import inspect_custom_dataset_preflight
+
+            report = inspect_custom_dataset_preflight(path)
+            if report.ok and report.selected_label_column and report.selected_normal_value:
+                inferred = create_custom_dataset_config(
+                    file_path=report.resolved_path,
+                    label_column=report.selected_label_column,
+                    normal_labels=[report.selected_normal_value],
+                    ignored_columns=report.suggested_ignored_columns,
+                    delimiter=report.delimiter,
+                )
+                _INFERRED_CUSTOM_CACHE[cache_key] = inferred
+                return inferred
+        except Exception:
+            pass
+
     # Fallback to default
     return DEFAULT_DATASET_CONFIG
+
+
+def serialize_dataset_config(config: DatasetConfig | dict[str, Any] | None) -> dict[str, Any] | None:
+    """Serialize a DatasetConfig instance or dict into a JSON-safe dictionary."""
+    if config is None:
+        return None
+    if isinstance(config, DatasetConfig):
+        return asdict(config)
+    if isinstance(config, dict):
+        return dict(config)
+    raise TypeError(f"Unsupported dataset_config type: {type(config).__name__}")
+
+
+def resolve_dataset_config(value: DatasetConfig | dict[str, Any] | None) -> DatasetConfig | None:
+    """Reconstruct a DatasetConfig from a dict or pass through DatasetConfig/None."""
+    if value is None or isinstance(value, DatasetConfig):
+        return value
+    if isinstance(value, dict):
+        allowed_keys = {f.name for f in fields(DatasetConfig)}
+        filtered = {k: v for k, v in value.items() if k in allowed_keys}
+        return DatasetConfig(**filtered)
+    raise TypeError(f"Unsupported dataset_config type: {type(value).__name__}")

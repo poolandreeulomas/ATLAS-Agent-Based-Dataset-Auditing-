@@ -81,6 +81,8 @@ def build_planner_prompt(
     projected_selected_context: dict[str, Any],
     projected_planner_round_context: dict[str, Any],
     critic_guidance: list[str] | None = None,
+    repair_note: str | None = None,
+    prior_response: str | None = None,
 ) -> str:
     sanitized_selected_context = _sanitize_forbidden_terms(
         projected_selected_context)
@@ -89,45 +91,9 @@ def build_planner_prompt(
         _sanitize_forbidden_terms(critic_guidance) if critic_guidance else None
     )
 
-    return "\n".join(
-        [
-            "=== CRITICAL OUTPUT COMPLIANCE REQUIREMENT ===",
-            "",
-            "THE OUTPUT CONTRACT IS THE HIGHEST PRIORITY REQUIREMENT IN THIS PROMPT.",
-            "",
-            "BEFORE RETURNING ANY RESPONSE:",
-            "",
-            "1. VERIFY THAT THE RESPONSE EXACTLY MATCHES THE REQUIRED OUTPUT SCHEMA.",
-            "2. VERIFY THAT NO REQUIRED FIELD IS MISSING.",
-            "3. VERIFY THAT NO EXTRA FIELD IS PRESENT.",
-            "4. VERIFY THAT ALL ENUM VALUES ARE VALID.",
-            "5. VERIFY THAT ALL REQUIRED LISTS ARE PRESENT AND CORRECTLY TYPED.",
-            "6. IF ANY PART OF THE RESPONSE WOULD VIOLATE THE OUTPUT CONTRACT, REVISE THE RESPONSE BEFORE RETURNING IT.",
-            "",
-            "OUTPUT CONTRACT COMPLIANCE TAKES PRIORITY OVER REASONING COMPLETENESS.",
-            "",
-            "DO NOT RETURN AN APPROXIMATE RESPONSE.",
-            "DO NOT RETURN A PARTIALLY VALID RESPONSE.",
-            "DO NOT RETURN ADDITIONAL EXPLANATIONS.",
-            "DO NOT RETURN MARKDOWN.",
-            "DO NOT RETURN CODE FENCES.",
-            "",
-            "DO NOT INFER PERMITTED OUTPUTS.",
-            "DO NOT GENERALIZE THE SCHEMA.",
-            "ONLY EMIT FIELDS AND VALUES EXPLICITLY ALLOWED.",
-            "",
-            "FINAL CHECK:",
-            "",
-            "IMMEDIATELY BEFORE PRODUCING THE RESPONSE,",
-            "PERFORM A SELF-CHECK AGAINST THE OUTPUT RULES.",
-            "",
-            "IF THE RESPONSE DOES NOT SATISFY EVERY OUTPUT RULE,",
-            "REWRITE IT BEFORE RETURNING IT.",
-            "",
-            "OUTPUT VALIDITY IS MORE IMPORTANT THAN ANALYSIS QUALITY.",
-            "",
-            "RETURN ONLY A FULLY VALID OUTPUT OBJECT.",
-            "Be careful with router_constraints output it has to be \"router_constraints\": [Keep the focus..] ",
+    lines = [
+            "=== OUTPUT COMPLIANCE ===",
+            "Return exactly one valid JSON object matching the schema below (no markdown, no code fences, no extra fields). Ensure `router_constraints` is a list of strings.",
             "",
             "=== ROLE ===",
             "You are the Phase 3A Planner module.",
@@ -153,7 +119,9 @@ def build_planner_prompt(
             "",
             "=== FIELD RULES ===",
             "All list fields MUST be JSON arrays. Use [] for empty lists. Never emit null for any list field.",
-            "Keep `key_checks`, `success_criteria`, and `router_constraints` short, strategic, and Router-ready.",
+            "Keep `key_checks`, `success_criteria`, and `router_constraints` concise (each entry <= 240 characters), strategic, and Router-ready.",
+            "Ground `key_checks` in the concrete feature names inside `substrate_ref_features` (never target/label columns, and only request dataset-wide duplication checks when a ref's `features` list is `[\"__dataset__\"]`; cite ref IDs only, never \"__dataset__\" as a ref ID).",
+            "If `partition_class_summary.is_single_class` is true, class-conditioned shortcut and label-association checks are inapplicable; direct strategy toward duplication, zero-variance, redundancy, and single-class feature profiles.",
             "",
             "=== SEMANTIC GOVERNANCE NOTES ===",
             "Prefer descriptive, probabilistic, and evidence-grounded phrasing in explanatory fields (for example `key_checks`, `success_criteria`, and `router_constraints`).",
@@ -170,4 +138,16 @@ def build_planner_prompt(
             "=== SELECTED HYPOTHESIS CONTEXT ===",
             _render_json_block(sanitized_selected_context),
         ]
-    )
+    if repair_note:
+        lines.extend([
+            "",
+            "REPAIR_NOTE:",
+            repair_note,
+        ])
+        if prior_response:
+            lines.extend([
+                "",
+                "PREVIOUS_INVALID_RESPONSE (fix every error above; ensure every key_checks/success_criteria/router_constraints entry is <= 240 characters):",
+                prior_response[:4000],
+            ])
+    return "\n".join(lines)

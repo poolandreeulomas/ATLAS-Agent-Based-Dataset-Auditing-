@@ -196,17 +196,27 @@ def resolve_round_report_context(
         task_ids = _string_list(rec.get("task_ids", []))
         router_data = _load_optional_json(router_path)
         parsed_router = router_data.get("parsed_output") or {}
+        if not (isinstance(parsed_router, dict) and isinstance(parsed_router.get("worker_tasks"), list)):
+            sibling_parsed = _load_optional_json(Path(router_path).parent / "parsed_output.json") if router_path else {}
+            sibling_nested = sibling_parsed.get("parsed_output") if isinstance(sibling_parsed.get("parsed_output"), dict) else {}
+            if isinstance(sibling_parsed.get("worker_tasks"), list):
+                parsed_router = sibling_parsed
+            elif isinstance(sibling_nested.get("worker_tasks"), list):
+                parsed_router = sibling_nested
+            elif isinstance(router_data.get("worker_tasks"), list):
+                parsed_router = router_data
         tasks = parsed_router.get("worker_tasks") if isinstance(parsed_router, dict) else []
         if isinstance(tasks, list):
             for t in tasks:
                 if isinstance(t, dict):
+                    allowed = _string_list(t.get("allowed_actions", []))
                     worker_tasks_planned.append({
                         "task_id": str(t.get("task_id", "") or ""),
                         "hypothesis_id": hyp_id,
-                        "question": str(t.get("question", "") or ""),
-                        "feature_focus": _string_list(t.get("feature_focus", [])),
-                        "assigned_tools": _string_list(t.get("assigned_tools", [])),
-                        "allowed_actions": _string_list(t.get("allowed_actions", [])),
+                        "question": str(t.get("question") or t.get("task_scope") or ""),
+                        "feature_focus": _string_list(t.get("feature_focus") or t.get("local_context_refs") or []),
+                        "assigned_tools": _string_list(t.get("assigned_tools") or allowed),
+                        "allowed_actions": allowed,
                     })
         elif task_ids:
             for tid in task_ids:
@@ -270,23 +280,24 @@ def resolve_round_report_context(
 
         # Extract tool events and numerical metrics
         op_trace = dict(wbundle.get("operational_trace") or {})
-        tool_events = list(op_trace.get("tool_events", []) or [])
+        tool_events = list(op_trace.get("tool_events") or wbundle.get("tool_events") or [])
         for event in tool_events:
             if not isinstance(event, dict):
                 continue
             tool_res = dict(event.get("tool_result") or {})
+            obs = dict(tool_res.get("observations") or {})
             action = dict(event.get("action") or {})
-            tool_name = str(tool_res.get("tool_name") or action.get("action_class") or "unknown_tool")
-            feat_name = str(action.get("feature_name") or tool_res.get("feature_name") or "").strip()
-            rel_feat = str(action.get("related_feature_name") or tool_res.get("related_feature_name") or "").strip()
+            tool_name = str(tool_res.get("tool_name") or event.get("tool_name") or action.get("action_class") or "unknown_tool")
+            feat_name = str(action.get("feature_name") or obs.get("feature") or tool_res.get("feature_name") or "").strip()
+            rel_feat = str(action.get("related_feature_name") or obs.get("related_feature_name") or tool_res.get("related_feature_name") or "").strip()
             if feat_name:
                 features_investigated.add(feat_name)
             if rel_feat:
                 features_investigated.add(rel_feat)
 
-            # Numerical metrics extracted from tool result
-            metrics = dict(tool_res.get("metrics") or {})
-            signals = _string_list(tool_res.get("signals") or [])
+            # Numerical metrics extracted from tool result observations (fallback to top-level)
+            metrics = dict(obs.get("metrics") or tool_res.get("metrics") or {})
+            signals = _string_list(obs.get("signals") or tool_res.get("signals") or [])
 
             round_tool_executions.append({
                 "call_id": str(event.get("call_id") or ""),

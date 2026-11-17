@@ -240,3 +240,22 @@ def test_build_planner_prompt_sanitizes_forbidden_reranking_terms():
     assert "test-batch" in prompt
     assert "ADDITIONAL CRITIC GUIDANCE:" in prompt
     assert "Preserve the productive line in the next investigation strategy." in prompt
+
+
+def test_validate_planner_round_output_warns_on_long_entries_and_extra_items():
+    payload = _build_valid_response_payload()
+    payload["planner_strategies"][0]["key_checks"] = ["k" * 260] + [f"check-{i}" for i in range(6)]
+    payload["planner_strategies"][0]["router_constraints"] = [f"constraint-{i}" for i in range(7)]
+
+    report = validate_planner_round_output(
+        payload,
+        selected_hypothesis_ids=["hyp-1", "hyp-3"],
+        expected_batch_id="batch-001",
+        expected_round_id="round-001",
+    )
+
+    assert report["ok"] is True
+    messages = [w["message"] for w in report["warnings"]]
+    assert any("key_checks entry exceeds recommended 240 characters" in m for m in messages)
+    assert any("key_checks exceeds recommended 6 items" in m for m in messages)
+    assert any("router_constraints exceeds recommended 6 items" in m for m in messages)

@@ -13,7 +13,6 @@ TOP_LEVEL_FIELDS = {
     "round_id",
     "hypothesis_id",
     "merged_findings",
-    "evidence_refs",
     "preserved_contradiction_ids",
     "open_gaps",
     "update_focus",
@@ -54,7 +53,7 @@ def parse_aggregation_response(response_text: str) -> dict[str, Any]:
 
     if set(payload.keys()) != TOP_LEVEL_FIELDS:
         raise ValueError(
-            "aggregation response must contain exactly batch_id, round_id, hypothesis_id, merged_findings, evidence_refs, preserved_contradiction_ids, open_gaps, update_focus"
+            "aggregation response must contain batch_id, round_id, hypothesis_id, merged_findings, preserved_contradiction_ids, open_gaps, update_focus"
         )
 
     return payload

@@ -143,7 +143,7 @@ def project_planner_round_context(
     tool_refs = _string_list(raw.get("tool_capability_refs"))
     tool_catalog = tool_capability_catalog or {}
 
-    return {
+    payload = {
         "round_id": _string_value(raw.get("round_id")),
         "related_substrate_refs": _string_list(raw.get("related_substrate_refs")),
         "tool_capability_refs": tool_refs,
@@ -160,6 +160,11 @@ def project_planner_round_context(
         "round_constraints": _string_list(raw.get("round_constraints")),
         "critic_guidance": _string_list(raw.get("critic_guidance")),
     }
+    if isinstance(raw.get("substrate_ref_features"), dict) and raw.get("substrate_ref_features"):
+        payload["substrate_ref_features"] = dict(raw["substrate_ref_features"])
+    if isinstance(raw.get("partition_class_summary"), dict) and raw.get("partition_class_summary"):
+        payload["partition_class_summary"] = dict(raw["partition_class_summary"])
+    return payload
 
 
 def collect_selected_hypothesis_ids(ranking_decision_min: dict[str, Any]) -> list[str]:

@@ -122,6 +122,7 @@ from interface.terminal_ui import (
     render_discovered_datasets,
     render_custom_dataset_preflight_review,
     render_column_selection_menu,
+    render_ignored_columns_menu,
     render_benign_value_selection_menu,
     render_error,
     render_feature_analysis,
@@ -240,7 +241,7 @@ from tools.registry import get_tool_capability_record, get_tool_capability_recor
 from tools.runtime_artifacts import list_tool_run_dirs, load_tool_run_bundle
 from utils.human_readable import first_metric_text, split_bullet_lines
 from utils.metrics import state_metrics_payload
-from utils.openai_response import extract_response_text
+from utils.openai_response import build_responses_create_kwargs, extract_response_text
 from utils.run_logging import DEFAULT_RUNS_DIR, build_session_run_basename, get_next_run_index, load_json, save_run_artifacts
 from worker.contracts import DEFAULT_MAX_RETRIES, DEFAULT_MAX_WORKER_STEPS
 from worker.runner import run_worker
@@ -584,24 +585,33 @@ class Phase3AHypothesisLineageContext:
 ScreenHandler = Callable[[], str | None]
 
 OPENAI_MODEL_OPTIONS = [
-    ("Lowest cost    | gpt-4.1-nano", "gpt-4.1-nano"),
+    ("Ultra-low cost | gpt-6-luna", "gpt-6-luna"),
+    ("Cheap reasoning| gpt-5-mini", "gpt-5-mini"),
     ("Best value     | gpt-4.1-mini", "gpt-4.1-mini"),
-    ("Stable full    | gpt-4.1", "gpt-4.1"),
-    ("New reasoning  | gpt-5-mini", "gpt-5-mini"),
-    ("Max reasoning  | gpt-5.4", "gpt-5.4"),
-    ("Top tier       | gpt-5.5", "gpt-5.5"),
+    ("Potent & cheap | gpt-5.4-mini", "gpt-5.4-mini"),
+    ("Best 6.1 value | gpt-6.1-terra", "gpt-6.1-terra"),
+    ("High capability| gpt-6.1-sol", "gpt-6.1-sol"),
+    ("Top tier       | gpt-6-astra", "gpt-6-astra"),
 ]
 
 OPENAI_FULL_MODEL_IDS = [
     "gpt-4.1-nano",
     "gpt-4.1-mini",
     "gpt-4.1",
+    "gpt-5-nano",
     "gpt-5-mini",
     "gpt-5.3",
     "gpt-5.4-nano",
     "gpt-5.4-mini",
     "gpt-5.4",
     "gpt-5.5",
+    "gpt-5.6-luna",
+    "gpt-5.6-terra",
+    "gpt-5.6-sol",
+    "gpt-6-luna",
+    "gpt-6.1-terra",
+    "gpt-6.1-sol",
+    "gpt-6-astra",
 ]
 
 OPENAI_FULL_MODEL_OPTIONS = [
@@ -11037,38 +11047,98 @@ class NidsAgentCli:
             if confirmed:
                 return True
 
+    @staticmethod
+    def _build_preflight_summary(
+        report: Any,
+        *,
+        selected_normal: str | None,
+        active_ignored: list[str],
+    ) -> dict[str, object]:
+        size_str = (
+            f"{report.file_size_bytes / (1024 * 1024):.2f} MB"
+            if report.file_size_bytes >= 1024 * 1024
+            else f"{report.file_size_bytes / 1024:.1f} KB"
+        )
+        if report.label_value_counts:
+            total_labeled = sum(report.label_value_counts.values()) or 1
+            classes_preview = ", ".join(
+                f"{val} ({cnt:,} | {100.0 * cnt / total_labeled:.1f}%)"
+                for val, cnt in list(report.label_value_counts.items())[:5]
+            )
+        elif report.unique_label_values:
+            classes_preview = ", ".join(report.unique_label_values[:5])
+        else:
+            classes_preview = "none"
+        return {
+            "ok": report.ok,
+            "file_name": report.resolved_path.name,
+            "resolved_path": str(report.resolved_path),
+            "file_size_formatted": size_str,
+            "delimiter": report.delimiter,
+            "estimated_rows": f"{report.estimated_total_rows:,}" if report.estimated_total_rows is not None else f"{report.row_count_sampled} (sampled)",
+            "total_columns": report.total_columns,
+            "numeric_features_count": len(report.numeric_columns),
+            "selected_label_column": report.selected_label_column or "none",
+            "selected_normal_value": selected_normal or "none",
+            "unique_classes_preview": classes_preview,
+            "ignored_columns_preview": ", ".join(active_ignored) if active_ignored else "none",
+            "warnings": report.warnings,
+            "errors": report.errors,
+        }
+
+    def _edit_ignored_columns(
+        self,
+        column_names: list[str],
+        active_ignored: list[str],
+        label_column: str | None,
+    ) -> list[str]:
+        selectable_cols = [c for c in column_names if c != label_column]
+        updated = list(active_ignored)
+        while True:
+            self._render(render_ignored_columns_menu(column_names, updated, label_column))
+            valid_ign = {str(i) for i in range(1, len(selectable_cols) + 1)} | {"D"}
+            ign_choice = self._read_menu_choice(valid_ign)
+            if ign_choice == "D":
+                return updated
+            toggled = selectable_cols[int(ign_choice) - 1]
+            if toggled in updated:
+                updated = [c for c in updated if c != toggled]
+            else:
+                updated.append(toggled)
+
     def _handle_custom_dataset_file_confirmation(self, file_path: Path) -> bool:
         explicit_label: str | None = None
         explicit_normal: str | None = None
+        explicit_ignored: list[str] | None = None
+        report: Any = None
 
         while True:
-            report = inspect_custom_dataset_preflight(
-                file_path,
-                explicit_label_column=explicit_label,
-                explicit_normal_value=explicit_normal,
-            )
+            if report is None:
+                report = inspect_custom_dataset_preflight(
+                    file_path,
+                    explicit_label_column=explicit_label,
+                )
 
-            size_str = (
-                f"{report.file_size_bytes / (1024 * 1024):.2f} MB"
-                if report.file_size_bytes >= 1024 * 1024
-                else f"{report.file_size_bytes / 1024:.1f} KB"
+            selected_normal = (
+                explicit_normal
+                if explicit_normal and explicit_normal in report.unique_label_values
+                else report.selected_normal_value
             )
-            summary = {
-                "ok": report.ok,
-                "file_name": report.resolved_path.name,
-                "resolved_path": str(report.resolved_path),
-                "file_size_formatted": size_str,
-                "delimiter": report.delimiter,
-                "estimated_rows": f"{report.estimated_total_rows:,}" if report.estimated_total_rows is not None else f"{report.row_count_sampled} (sampled)",
-                "total_columns": report.total_columns,
-                "numeric_features_count": len(report.numeric_columns),
-                "selected_label_column": report.selected_label_column or "none",
-                "selected_normal_value": report.selected_normal_value or "none",
-                "unique_classes_preview": ", ".join(report.unique_label_values[:5]) if report.unique_label_values else "none",
-                "warnings": report.warnings,
-                "errors": report.errors,
-            }
+            active_ignored = [
+                col
+                for col in (
+                    explicit_ignored
+                    if explicit_ignored is not None
+                    else report.suggested_ignored_columns
+                )
+                if col != report.selected_label_column
+            ]
 
+            summary = self._build_preflight_summary(
+                report,
+                selected_normal=selected_normal,
+                active_ignored=active_ignored,
+            )
             self._render(render_custom_dataset_preflight_review(summary))
             if not report.ok:
                 choice = self._read_menu_choice({"B", "Q"})
@@ -11076,7 +11146,7 @@ class NidsAgentCli:
                     self._quit()
                 return False
 
-            choice = self._read_menu_choice({"1", "2", "3", "B", "Q"})
+            choice = self._read_menu_choice({"1", "2", "3", "4", "B", "Q"})
             if choice == "Q":
                 self._quit()
                 return False
@@ -11090,24 +11160,35 @@ class NidsAgentCli:
                 if col_choice != "B":
                     explicit_label = report.column_names[int(col_choice) - 1]
                     explicit_normal = None
+                    explicit_ignored = None
+                    report = None
                 continue
 
             if choice == "3":
                 if not report.unique_label_values:
                     self._show_error("No unique class values detected in label column.")
                     continue
-                self._render(render_benign_value_selection_menu(report.unique_label_values, report.selected_normal_value))
+                self._render(render_benign_value_selection_menu(report.unique_label_values, selected_normal))
                 valid_vals = {str(i) for i in range(1, len(report.unique_label_values) + 1)} | {"B"}
                 val_choice = self._read_menu_choice(valid_vals)
                 if val_choice != "B":
                     explicit_normal = report.unique_label_values[int(val_choice) - 1]
                 continue
 
+            if choice == "4":
+                explicit_ignored = self._edit_ignored_columns(
+                    report.column_names,
+                    active_ignored,
+                    report.selected_label_column,
+                )
+                continue
+
             if choice == "1":
                 custom_cfg = create_custom_dataset_config(
                     file_path=report.resolved_path,
                     label_column=report.selected_label_column or "Label",
-                    normal_labels=[report.selected_normal_value or "BENIGN"],
+                    normal_labels=[selected_normal or "BENIGN"],
+                    ignored_columns=active_ignored,
                     delimiter=report.delimiter,
                 )
                 register_custom_dataset_config(report.resolved_path, custom_cfg)
@@ -11329,28 +11410,30 @@ class NidsAgentCli:
         try:
             client = OpenAI()
             response = client.responses.create(
-                model=self.session_config.model_name,
-                temperature=0.0,
-                input=[
-                    {
-                        "role": "system",
-                        "content": (
-                            "You explain audit runs for researchers. "
-                            "Respond in English only. "
-                            "Use 3 to 5 short bullet lines. "
-                            "Be specific to the provided run summary. "
-                            "Do not repeat generic template language."
-                        ),
-                    },
-                    {
-                        "role": "user",
-                        "content": (
-                            "Summarize what happened in this run, why the main issues matter, "
-                            "and what a researcher should inspect next.\n\n"
-                            + summary_text
-                        ),
-                    },
-                ],
+                **build_responses_create_kwargs(
+                    model_name=self.session_config.model_name,
+                    temperature=0.0,
+                    prompt_text=[
+                        {
+                            "role": "system",
+                            "content": (
+                                "You explain audit runs for researchers. "
+                                "Respond in English only. "
+                                "Use 3 to 5 short bullet lines. "
+                                "Be specific to the provided run summary. "
+                                "Do not repeat generic template language."
+                            ),
+                        },
+                        {
+                            "role": "user",
+                            "content": (
+                                "Summarize what happened in this run, why the main issues matter, "
+                                "and what a researcher should inspect next.\n\n"
+                                + summary_text
+                            ),
+                        },
+                    ],
+                )
             )
             overview_lines = split_bullet_lines(
                 extract_response_text(response))

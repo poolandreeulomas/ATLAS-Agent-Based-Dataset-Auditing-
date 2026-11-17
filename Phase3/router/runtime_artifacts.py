@@ -11,7 +11,7 @@ from utils.run_logging import load_json, write_json
 
 
 DEFAULT_ROUTER_DIR = Path(__file__).resolve().parent.parent / "logs" / "router_runs"
-_RUN_INDEX_PATTERN = re.compile(r"^router_run_(?P<index>\d{3})_")
+_RUN_INDEX_PATTERN = re.compile(r"^router_run_(?P<index>\d+)_")
 
 
 def _format_strategy_tag(planner_strategy_id: str | None) -> str:

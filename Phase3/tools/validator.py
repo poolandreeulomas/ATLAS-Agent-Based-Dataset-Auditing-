@@ -114,13 +114,13 @@ def validate_tool_call_request(
                         )
                     )
 
-            if tool_name == "feature_relation" and target_scope == "feature_pair":
+            if tool_name in {"feature_relation", "shortcut_analysis"} and target_scope == "feature_pair":
                 related_feature_name = input_refs.get("related_feature_name")
                 if not isinstance(related_feature_name, str) or not related_feature_name.strip():
                     errors.append(
                         _error(
                             "input_refs.related_feature_name",
-                            "feature_pair relation requests require related_feature_name.",
+                            "feature_pair requests require related_feature_name.",
                         )
                     )
 

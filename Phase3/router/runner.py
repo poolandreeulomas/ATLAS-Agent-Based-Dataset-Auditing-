@@ -129,6 +129,7 @@ def run_router(
     log_dir: str | None = None,
     replay_of: str | None = None,
     caller_mode: str = "cli",
+    max_retries: int = 1,
 ) -> dict[str, Any]:
     raw_planner_strategy = planner_strategy if isinstance(
         planner_strategy, dict) else {}
@@ -187,50 +188,91 @@ def run_router(
     start_time = perf_counter()
     phase_start("router", batch_id=normalized_batch_id,
                 round_id=normalized_round_id, hypothesis_id=hypothesis_id)
+    retries_used = 0
+    retry_events: list[dict[str, Any]] = []
+    effective_max_retries = max(0, int(max_retries))
     if planner_strategy_validation["ok"] and router_context_validation["ok"]:
-        prompt_text = build_router_prompt(
-            batch_id=normalized_batch_id,
-            round_id=normalized_round_id,
-            projected_planner_strategy=projected_planner_strategy,
-            projected_router_context=reduced_context,
-        )
-        try:
-            callable_to_use = llm_callable or _build_openai_router_callable(
-                model_name, temperature)
-            raw_response_text = str(callable_to_use(prompt_text) or "")
-            parsed_output = parse_router_response(raw_response_text)
-            # Sanitize allowed_actions so only canonical action classes
-            # from the reduced context are present. This prevents tool-name
-            # leakage (e.g. 'feature_relation') into the worker task field.
-            _sanitize_allowed_actions_in_parsed_output(
-                parsed_output, allowed_action_classes)
-            task_bundle_index = build_task_bundle_index(parsed_output)
-            phase_message(
-                "router",
-                f"GENERATED {task_bundle_index.get('task_count', len(parsed_output.get('worker_tasks', [])))} TASKS",
-                hypothesis_id=hypothesis_id,
+        callable_to_use = llm_callable or _build_openai_router_callable(
+            model_name, temperature)
+        repair_note: str | None = None
+        prior_response: str | None = None
+        sorted_refs = sorted(known_context_refs)
+        sorted_actions = sorted(allowed_action_classes)
+
+        for attempt_index in range(effective_max_retries + 1):
+            prompt_text = build_router_prompt(
+                batch_id=normalized_batch_id,
+                round_id=normalized_round_id,
+                projected_planner_strategy=projected_planner_strategy,
+                projected_router_context=reduced_context,
+                repair_note=repair_note,
+                prior_response=prior_response,
+                valid_local_context_refs=sorted_refs if repair_note else None,
+                valid_action_classes=sorted_actions if repair_note else None,
             )
-            parse_validation = {"ok": True, "errors": [], "warnings": []}
-            output_validation = validate_router_output(
-                parsed_output,
-                expected_batch_id=normalized_batch_id,
-                expected_round_id=normalized_round_id,
-                expected_hypothesis_id=hypothesis_id,
-                expected_planner_strategy_id=planner_strategy_id,
-                allowed_action_classes=allowed_action_classes,
-                known_context_refs=known_context_refs,
-                max_tasks=max_tasks if isinstance(max_tasks, int) and max_tasks > 0 else len(
-                    parsed_output.get("worker_tasks", [])),
-                known_tool_capability_refs=known_tool_refs,
-            )
-        except ValueError as exc:
-            parse_validation = _report_error("raw_response", str(exc))
-            validation_result("router", parse_validation, batch_id=normalized_batch_id,
-                              round_id=normalized_round_id, hypothesis_id=hypothesis_id)
-        except Exception as exc:  # pragma: no cover
-            parse_validation = _report_error("runtime", str(exc))
-            exception("router", exc, round_id=normalized_round_id,
-                      hypothesis_id=hypothesis_id)
+            try:
+                raw_response_text = str(callable_to_use(prompt_text) or "")
+                parsed_output = parse_router_response(raw_response_text)
+                # Sanitize allowed_actions so only canonical action classes
+                # from the reduced context are present. This prevents tool-name
+                # leakage (e.g. 'feature_relation') into the worker task field.
+                _sanitize_allowed_actions_in_parsed_output(
+                    parsed_output, allowed_action_classes)
+                task_bundle_index = build_task_bundle_index(parsed_output)
+                phase_message(
+                    "router",
+                    f"GENERATED {task_bundle_index.get('task_count', len(parsed_output.get('worker_tasks', [])))} TASKS",
+                    hypothesis_id=hypothesis_id,
+                )
+                parse_validation = {"ok": True, "errors": [], "warnings": []}
+                output_validation = validate_router_output(
+                    parsed_output,
+                    expected_batch_id=normalized_batch_id,
+                    expected_round_id=normalized_round_id,
+                    expected_hypothesis_id=hypothesis_id,
+                    expected_planner_strategy_id=planner_strategy_id,
+                    allowed_action_classes=allowed_action_classes,
+                    known_context_refs=known_context_refs,
+                    max_tasks=max_tasks if isinstance(max_tasks, int) and max_tasks > 0 else len(
+                        parsed_output.get("worker_tasks", [])),
+                    known_tool_capability_refs=known_tool_refs,
+                )
+                if output_validation["ok"]:
+                    break
+
+                err_messages = "; ".join(
+                    f"{err.get('field', '')}: {err.get('message', '')}"
+                    for err in list(output_validation.get("errors", []) or [])[:4]
+                )
+                if attempt_index < effective_max_retries:
+                    retries_used += 1
+                    repair_note = err_messages or "Router output validation failed."
+                    prior_response = raw_response_text
+                    retry_events.append({
+                        "attempt_index": attempt_index + 1,
+                        "retry_kind": "output_repair",
+                        "reason": repair_note,
+                    })
+                    continue
+            except ValueError as exc:
+                parse_validation = _report_error("raw_response", str(exc))
+                validation_result("router", parse_validation, batch_id=normalized_batch_id,
+                                  round_id=normalized_round_id, hypothesis_id=hypothesis_id)
+                if attempt_index < effective_max_retries:
+                    retries_used += 1
+                    repair_note = str(exc)
+                    prior_response = raw_response_text
+                    retry_events.append({
+                        "attempt_index": attempt_index + 1,
+                        "retry_kind": "parse_repair",
+                        "reason": repair_note,
+                    })
+                    continue
+            except Exception as exc:  # pragma: no cover
+                parse_validation = _report_error("runtime", str(exc))
+                exception("router", exc, round_id=normalized_round_id,
+                          hypothesis_id=hypothesis_id)
+                break
 
     duration_ms = round((perf_counter() - start_time) * 1000.0, 3)
     validation_report = {
@@ -258,6 +300,8 @@ def run_router(
         "model_name": model_name,
         "duration_ms": duration_ms,
         "status": status,
+        "retries_used": retries_used,
+        "retry_events": retry_events,
         "prompt_chars": len(prompt_text),
         "raw_response_chars": len(raw_response_text),
         "task_count": output_stats.get("task_count", task_bundle_index.get("task_count", 0)),

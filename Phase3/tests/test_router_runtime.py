@@ -178,3 +178,26 @@ def test_run_router_rejects_invalid_router_context_before_calling_llm(tmp_path: 
     assert bundle["validation_report"]["router_context_validation"]["ok"] is False
     assert bundle["prompt_text"] == ""
     assert llm_called["value"] is False
+
+
+def test_validate_router_output_warns_on_long_scope_and_stop_condition():
+    payload = _build_valid_response_payload()
+    payload["worker_tasks"][0]["task_scope"] = "s" * 300
+    payload["worker_tasks"][0]["stop_conditions"][0] = "c" * 240
+
+    report = validate_router_output(
+        payload,
+        expected_batch_id="batch-001",
+        expected_round_id="round-001",
+        expected_hypothesis_id="hyp-1",
+        expected_planner_strategy_id="strategy-hyp-1",
+        known_context_refs={"e1", "e2", "e3"},
+        allowed_action_classes={"structural_summary", "relation_verification", "shortcut_verification"},
+        max_tasks=4,
+        known_tool_capability_refs={"feature_summary", "feature_relation", "shortcut_analysis"},
+    )
+
+    assert report["ok"] is True
+    messages = [w["message"] for w in report["warnings"]]
+    assert any("task_scope exceeds recommended 280 characters" in m for m in messages)
+    assert any("stop_conditions entry exceeds recommended 220 characters" in m for m in messages)

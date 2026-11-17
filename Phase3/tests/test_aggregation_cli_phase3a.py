@@ -43,9 +43,11 @@ def _build_saved_aggregation_bundle(tmp_path: Path) -> dict[str, object]:
                         "round_id": "round-001",
                         "hypothesis_id": "hyp-1",
                         "merged_findings": [
-                            "The wider dependency signal remains stronger than the narrow port-local shortcut."
+                            {
+                                "text": "The wider dependency signal remains stronger than the narrow port-local shortcut.",
+                                "evidence_ids": ["ev_0", "ev_1"],
+                            }
                         ],
-                        "evidence_refs": ["task-hyp-1-1_step_01", "task-hyp-1-2_step_01"],
                         "preserved_contradiction_ids": ["contr_0"],
                         "open_gaps": [
                             "The local port evidence remains too narrow to resolve the wider mechanism."

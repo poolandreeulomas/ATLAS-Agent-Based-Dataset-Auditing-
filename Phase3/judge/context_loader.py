@@ -19,7 +19,7 @@ _TOKEN_PRIORITY: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("ddos", ("ddos", "dos")),
     ("portscan", ("portscan",)),
     ("web", ("webattacks", "webattack", "xss", "sqli")),
-    ("infiltration", ("infiltration",)),
+    ("infiltration", ("infiltration", "infilteration")),
     ("bruteforce", ("ftp", "ssh", "bruteforce")),
     ("benign", ("monday", "benign")),
 )

@@ -6,13 +6,16 @@ from datetime import UTC, datetime
 import json
 from pathlib import Path
 import re
+import threading
 from typing import Any
 
+from data.dataset_config import DatasetConfig, serialize_dataset_config
 from utils.run_logging import load_json, write_json
 
 
 DEFAULT_WORKER_DIR = Path(__file__).resolve().parent.parent / "logs" / "worker_runs"
-_RUN_INDEX_PATTERN = re.compile(r"^worker_run_(?P<index>\d{3})_")
+_RUN_INDEX_PATTERN = re.compile(r"^worker_run_(?P<index>\d+)_")
+_WORKER_DIR_LOCK = threading.Lock()
 
 
 def _format_task_tag(task_id: str | None) -> str:
@@ -67,8 +70,19 @@ def build_worker_artifact_paths(
     log_dir: str | Path | None = None,
 ) -> dict[str, Path]:
     runs_dir = ensure_worker_runs_dir(log_dir)
-    run_dir = runs_dir / build_worker_run_basename(task_id, log_dir=log_dir)
-    run_dir.mkdir(parents=True, exist_ok=True)
+    with _WORKER_DIR_LOCK:
+        index = get_next_worker_run_index(runs_dir)
+        while True:
+            run_dir = runs_dir / build_worker_run_basename(
+                task_id,
+                run_index=index,
+                log_dir=runs_dir,
+            )
+            try:
+                run_dir.mkdir(parents=True, exist_ok=False)
+                break
+            except FileExistsError:
+                index += 1
     return {
         "run_dir": run_dir,
         "component_run_path": run_dir / "component_run.json",
@@ -108,8 +122,15 @@ def save_worker_artifacts(
     runtime_metrics: dict[str, Any],
     replay_metadata: dict[str, Any],
 ) -> dict[str, str]:
+    serializable_runtime_refs = dict(worker_runtime_refs)
+    if isinstance(serializable_runtime_refs.get("dataset_handles"), dict):
+        handles = dict(serializable_runtime_refs["dataset_handles"])
+        if isinstance(handles.get("dataset_config"), DatasetConfig):
+            handles["dataset_config"] = serialize_dataset_config(handles["dataset_config"])
+        serializable_runtime_refs["dataset_handles"] = handles
+
     write_json(artifact_paths["worker_task_path"], worker_task)
-    write_json(artifact_paths["worker_runtime_refs_path"], worker_runtime_refs)
+    write_json(artifact_paths["worker_runtime_refs_path"], serializable_runtime_refs)
     _write_json_like(artifact_paths["prompt_snapshots_path"], prompt_snapshots)
     _write_json_like(artifact_paths["raw_model_responses_path"], raw_model_responses)
     _write_json_like(artifact_paths["parsed_steps_path"], parsed_steps)

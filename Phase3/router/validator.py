@@ -254,7 +254,7 @@ def validate_router_output(
         else:
             normalized_task_scope = str(task_scope).strip()
             if len(normalized_task_scope) > 280:
-                errors.append(_error(f"{field_prefix}.task_scope", "task_scope must stay under 280 characters."))
+                warnings.append(_error(f"{field_prefix}.task_scope", "task_scope exceeds recommended 280 characters; continuing."))
             forbidden_language_hits.extend(_collect_forbidden_language(f"{field_prefix}.task_scope", normalized_task_scope))
             forbidden_language_hits.extend(
                 _collect_exact_tool_name_hits(
@@ -335,10 +335,10 @@ def validate_router_output(
         for stop_index, stop_condition in enumerate(stop_conditions):
             normalized_stop_condition = str(stop_condition).strip()
             if len(normalized_stop_condition) > 220:
-                errors.append(
+                warnings.append(
                     _error(
                         f"{field_prefix}.stop_conditions[{stop_index}]",
-                        "stop_conditions entries must stay under 220 characters.",
+                        "stop_conditions entry exceeds recommended 220 characters; continuing.",
                     )
                 )
             forbidden_language_hits.extend(

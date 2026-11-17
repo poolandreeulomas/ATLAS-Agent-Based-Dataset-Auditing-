@@ -17,7 +17,7 @@ from utils.run_logging import load_json, write_json
 DEFAULT_COVERAGE_BUILDER_DIR = (
     Path(__file__).resolve().parent.parent / "logs" / "coverage_builder_runs"
 )
-_RUN_INDEX_PATTERN = re.compile(r"^coverage_builder_run_(?P<index>\d{3})_")
+_RUN_INDEX_PATTERN = re.compile(r"^coverage_builder_run_(?P<index>\d+)_")
 
 
 def _format_dataset_tag(dataset_id: str | None) -> str:

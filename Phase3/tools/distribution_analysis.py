@@ -48,8 +48,11 @@ def distribution_analysis(
                 df, feature_name, label_col=cfg.label_column),
         )
 
-        labels = [label for label in summary.keys() if label !=
-                  "js_divergence"]
+        labels = [
+            label
+            for label, val in summary.items()
+            if label != "js_divergence" and isinstance(val, dict)
+        ]
         metrics = {
             "entropy": {str(label): summary[label].get("entropy") for label in labels},
             "dominant_ratio": {

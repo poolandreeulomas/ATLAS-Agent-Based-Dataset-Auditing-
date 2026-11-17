@@ -71,6 +71,7 @@ def run_state_manager(
     expected_prior_state_version: int | None = None,
     prior_state_origin: str | None = None,
     prior_state_source: dict[str, Any] | None = None,
+    max_retries: int | None = None,
 ) -> dict[str, Any]:
     normalized_state = load_canonical_batch_state(canonical_batch_state)
     prior_state = normalized_state.to_dict()
@@ -107,6 +108,10 @@ def run_state_manager(
     repair_events: list[dict[str, Any]] = []
     updated_batch_state: dict[str, Any] = {}
     state_update_result: dict[str, Any] = {}
+    retries_used = 0
+    effective_max_retries = (
+        1 if (max_retries is None and llm_callable is None) else max(0, int(max_retries or 0))
+    )
     parse_validation: dict[str, Any] = _report_error(
         "raw_response", "Model response was not produced.")
     delta_validation: dict[str, Any] = _report_error(
@@ -118,75 +123,120 @@ def run_state_manager(
     phase_start("state_manager", batch_id=normalized_batch_id,
                 round_id=normalized_round_id, hypothesis_id=normalized_hypothesis_id)
     if state_input_validation["ok"] and handoff_input_validation["ok"]:
-        prompt_text = build_state_manager_prompt(
-            batch_id=normalized_batch_id,
-            round_id=normalized_round_id,
-            hypothesis_id=normalized_hypothesis_id,
-            state_manager_context=state_manager_context,
-        )
+        callable_to_use = llm_callable or _build_openai_state_manager_callable(
+            model_name, temperature)
+        attempt_index = 0
+        repair_note: str | None = None
+        prior_response: str | None = None
         try:
-            callable_to_use = llm_callable or _build_openai_state_manager_callable(
-                model_name, temperature)
-            raw_response_text = str(callable_to_use(prompt_text) or "")
-            state_delta_record = parse_state_manager_response(
-                raw_response_text)
-            parse_validation = {"ok": True, "errors": [], "warnings": []}
-            # Repair append-only invariants before validation.
-            # The LLM may accidentally drop previously existing items from
-            # evidence_refs, merged_findings, open_gaps, or preserved_contradictions.
-            # These are deterministic state-persistence failures, not reasoning
-            # failures, so we restore them automatically.
-            state_delta_record, repair_events = enforce_append_only_invariants(
-                state_delta_record,
-                current_hypothesis=state_manager_context.get(
-                    "target_hypothesis", {}),
-                aggregation_handoff=raw_handoff,
-            )
-            delta_validation = validate_state_delta_record(
-                state_delta_record,
-                current_hypothesis=state_manager_context.get(
-                    "target_hypothesis", {}),
-                aggregation_handoff=raw_handoff,
-                known_evidence_refs=set(
-                    state_manager_context.get("known_evidence_refs", [])),
-            )
-            if delta_validation["ok"]:
-                updated_state_obj = apply_interpretive_hypothesis_patch(
-                    normalized_state,
-                    round_id=normalized_round_id,
-                    hypothesis_id=normalized_hypothesis_id,
-                    summary=state_delta_record.get("summary"),
-                    status=state_delta_record.get("status"),
-                    evidence_refs=list(
-                        state_delta_record.get("evidence_refs", [])),
-                    preserved_contradictions=list(
-                        state_delta_record.get("preserved_contradictions", [])
-                    ),
-                    open_gaps=list(state_delta_record.get("open_gaps", [])),
-                    merged_findings=list(
-                        state_delta_record.get("merged_findings", [])),
-                    update_focus=state_delta_record.get("update_focus"),
-                    applied_updates=list(
-                        state_delta_record.get("applied_updates", [])),
-                )
-                updated_batch_state = updated_state_obj.to_dict()
-                updated_hypothesis = get_interpretive_hypothesis(
-                    updated_state_obj,
-                    normalized_hypothesis_id,
-                )
-                state_update_result = build_state_update_result(
+            while True:
+                prompt_text = build_state_manager_prompt(
                     batch_id=normalized_batch_id,
                     round_id=normalized_round_id,
-                    previous_state_version=previous_state_version,
-                    new_state_version=updated_state_obj.state_version,
-                    applied_updates=updated_state_obj.revision_log[-1].applied_updates,
-                    remaining_open_gaps=(
-                        updated_hypothesis.open_gaps if updated_hypothesis else []),
+                    hypothesis_id=normalized_hypothesis_id,
+                    state_manager_context=state_manager_context,
+                    repair_note=repair_note,
+                    prior_response=prior_response,
                 )
-        except ValueError as exc:
-            parse_validation = _report_error("raw_response", str(exc))
-            validation_result("state_manager", parse_validation, batch_id=normalized_batch_id,
-                              round_id=normalized_round_id, hypothesis_id=normalized_hypothesis_id)
+                raw_response_text = str(callable_to_use(prompt_text) or "")
+                try:
+                    state_delta_record = parse_state_manager_response(
+                        raw_response_text)
+                    parse_validation = {"ok": True, "errors": [], "warnings": []}
+                except ValueError as exc:
+                    message = str(exc)
+                    parse_validation = _report_error("raw_response", message)
+                    validation_result("state_manager", parse_validation, batch_id=normalized_batch_id,
+                                      round_id=normalized_round_id, hypothesis_id=normalized_hypothesis_id)
+                    if attempt_index < effective_max_retries:
+                        attempt_index += 1
+                        retries_used += 1
+                        repair_note = message
+                        prior_response = raw_response_text
+                        repair_events.append(
+                            {
+                                "attempt_index": attempt_index,
+                                "kind": "parse_repair",
+                                "reason": message,
+                            }
+                        )
+                        continue
+                    break
+
+                # Repair append-only invariants before validation.
+                # The LLM may accidentally drop previously existing items from
+                # evidence_refs, merged_findings, open_gaps, or preserved_contradictions.
+                # These are deterministic state-persistence failures, not reasoning
+                # failures, so we restore them automatically.
+                state_delta_record, append_repair_events = enforce_append_only_invariants(
+                    state_delta_record,
+                    current_hypothesis=state_manager_context.get(
+                        "target_hypothesis", {}),
+                    aggregation_handoff=raw_handoff,
+                )
+                repair_events.extend(append_repair_events)
+                delta_validation = validate_state_delta_record(
+                    state_delta_record,
+                    current_hypothesis=state_manager_context.get(
+                        "target_hypothesis", {}),
+                    aggregation_handoff=raw_handoff,
+                    known_evidence_refs=set(
+                        state_manager_context.get("known_evidence_refs", [])),
+                )
+                if delta_validation["ok"]:
+                    updated_state_obj = apply_interpretive_hypothesis_patch(
+                        normalized_state,
+                        round_id=normalized_round_id,
+                        hypothesis_id=normalized_hypothesis_id,
+                        summary=state_delta_record.get("summary"),
+                        status=state_delta_record.get("status"),
+                        evidence_refs=list(
+                            state_delta_record.get("evidence_refs", [])),
+                        preserved_contradictions=list(
+                            state_delta_record.get("preserved_contradictions", [])
+                        ),
+                        open_gaps=list(state_delta_record.get("open_gaps", [])),
+                        merged_findings=list(
+                            state_delta_record.get("merged_findings", [])),
+                        update_focus=state_delta_record.get("update_focus"),
+                        applied_updates=list(
+                            state_delta_record.get("applied_updates", [])),
+                    )
+                    updated_batch_state = updated_state_obj.to_dict()
+                    updated_hypothesis = get_interpretive_hypothesis(
+                        updated_state_obj,
+                        normalized_hypothesis_id,
+                    )
+                    state_update_result = build_state_update_result(
+                        batch_id=normalized_batch_id,
+                        round_id=normalized_round_id,
+                        previous_state_version=previous_state_version,
+                        new_state_version=updated_state_obj.state_version,
+                        applied_updates=updated_state_obj.revision_log[-1].applied_updates,
+                        remaining_open_gaps=(
+                            updated_hypothesis.open_gaps if updated_hypothesis else []),
+                    )
+                    break
+
+                validation_err_msg = (
+                    delta_validation["errors"][0]["message"]
+                    if delta_validation.get("errors")
+                    else "state_delta_record validation failed."
+                )
+                if attempt_index < effective_max_retries:
+                    attempt_index += 1
+                    retries_used += 1
+                    repair_note = validation_err_msg
+                    prior_response = raw_response_text
+                    repair_events.append(
+                        {
+                            "attempt_index": attempt_index,
+                            "kind": "delta_repair",
+                            "reason": validation_err_msg,
+                        }
+                    )
+                    continue
+                break
         except Exception as exc:  # pragma: no cover
             parse_validation = _report_error("runtime", str(exc))
             exception("state_manager", exc, round_id=normalized_round_id,
@@ -225,6 +275,7 @@ def run_state_manager(
         "new_state_version": new_state_version,
         "applied_update_count": len(state_update_result.get("applied_updates", [])),
         "remaining_open_gap_count": len(state_update_result.get("remaining_open_gaps", [])),
+        "retries_used": retries_used,
         "state_committed": state_committed,
         "prior_state_origin": prior_state_origin,
         "prompt_chars": len(prompt_text),

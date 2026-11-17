@@ -19,6 +19,20 @@ def _render_contradiction_block(source_contradictions: list[dict[str, Any]]) -> 
     return "\n".join(lines)
 
 
+def _render_evidence_block(source_evidence_items: list[dict[str, Any]]) -> str:
+    if not source_evidence_items:
+        return "SOURCE_EVIDENCE_IDS: []"
+    lines = ["SOURCE_EVIDENCE_IDS:"]
+    for item in source_evidence_items:
+        parts = [f'id={item["id"]}', f'ref="{item["ref"]}"']
+        if item.get("tool"):
+            parts.append(f'tool="{item["tool"]}"')
+        if item.get("feature_name"):
+            parts.append(f'feature="{item["feature_name"]}"')
+        lines.append("  " + "  ".join(parts))
+    return "\n".join(lines)
+
+
 def _render_output_contract() -> str:
     return """
 {
@@ -26,8 +40,12 @@ def _render_output_contract() -> str:
     "batch_id": string,
     "round_id": string,
     "hypothesis_id": string,
-    "merged_findings": [string],
-    "evidence_refs": [string],
+    "merged_findings": [
+      {
+        "text": string,
+        "evidence_ids": [string]
+      }
+    ],
     "preserved_contradiction_ids": [string],
     "open_gaps": [string],
     "update_focus": string
@@ -44,46 +62,13 @@ def build_aggregation_prompt(
     normalized_inputs: dict[str, Any],
 ) -> str:
     source_contradictions = normalized_inputs.get("source_contradictions", [])
+    source_evidence_items = normalized_inputs.get("source_evidence_items", [])
     sections = [
         "ROLE:",
         "You are Aggregation. Stay inside one hypothesis-local, round-local merge after Worker and before State Manager.",
         "",
-        "=== CRITICAL OUTPUT COMPLIANCE REQUIREMENT ===",
-        "",
-        "THE OUTPUT CONTRACT IS THE HIGHEST PRIORITY REQUIREMENT IN THIS PROMPT.",
-        "",
-        "BEFORE RETURNING ANY RESPONSE:",
-        "",
-        "1. VERIFY THAT THE RESPONSE EXACTLY MATCHES THE REQUIRED OUTPUT SCHEMA.",
-        "2. VERIFY THAT NO REQUIRED FIELD IS MISSING.",
-        "3. VERIFY THAT NO EXTRA FIELD IS PRESENT.",
-        "4. VERIFY THAT ALL ENUM VALUES ARE VALID.",
-        "5. VERIFY THAT ALL REQUIRED LISTS ARE PRESENT AND CORRECTLY TYPED.",
-        "6. IF ANY PART OF THE RESPONSE WOULD VIOLATE THE OUTPUT CONTRACT, REVISE THE RESPONSE BEFORE RETURNING IT.",
-        "",
-        "OUTPUT CONTRACT COMPLIANCE TAKES PRIORITY OVER REASONING COMPLETENESS.",
-        "",
-        "DO NOT RETURN AN APPROXIMATE RESPONSE.",
-        "DO NOT RETURN A PARTIALLY VALID RESPONSE.",
-        "DO NOT RETURN ADDITIONAL EXPLANATIONS.",
-        "DO NOT RETURN MARKDOWN.",
-        "DO NOT RETURN CODE FENCES.",
-        "",
-        "DO NOT INFER PERMITTED OUTPUTS.",
-        "DO NOT GENERALIZE THE SCHEMA.",
-        "ONLY EMIT FIELDS AND VALUES EXPLICITLY ALLOWED.",
-        "",
-        "FINAL CHECK:",
-        "",
-        "IMMEDIATELY BEFORE PRODUCING THE RESPONSE,",
-        "PERFORM A SELF-CHECK AGAINST THE OUTPUT RULES.",
-        "",
-        "IF THE RESPONSE DOES NOT SATISFY EVERY OUTPUT RULE,",
-        "REWRITE IT BEFORE RETURNING IT.",
-        "",
-        "OUTPUT VALIDITY IS MORE IMPORTANT THAN ANALYSIS QUALITY.",
-        "",
-        "RETURN ONLY A FULLY VALID OUTPUT OBJECT.",
+        "=== OUTPUT COMPLIANCE ===",
+        "Return exactly one valid JSON object matching the schema below (no markdown, no code fences, no extra fields).",
         "",
         "Do not reroute, replan, mutate canonical state, emit critic feedback, or summarize raw traces.",
         "Preserve grounded contradictions and unresolved gaps instead of flattening them away.",
@@ -158,6 +143,9 @@ def build_aggregation_prompt(
         "",
         "SOURCE_WORKER_RESULTS:",
         _json_block(normalized_inputs.get("worker_results", [])),
+        "",
+        "VERIFIED_TOOL_METRICS:",
+        _json_block(normalized_inputs.get("verified_tool_metrics", {})),
         "",
         "=== TASK-AWARE SYNTHESIS ===",
         "",
@@ -273,11 +261,14 @@ def build_aggregation_prompt(
         "generic findings.",
         _render_contradiction_block(source_contradictions),
         "",
+        _render_evidence_block(source_evidence_items),
+        "",
         "OUTPUT CONTRACT (typed JSON tree — this is the authoritative schema):",
         _render_output_contract(),
         "",
         "=== FIELD RULES ===",
-        "Only cite evidence_refs that appear in SOURCE_WORKER_RESULTS.",
+        'For merged_findings: output objects with "text" and "evidence_ids" (short IDs from SOURCE_EVIDENCE_IDS such as ["ev_0", "ev_1"]).',
+        "Do NOT copy raw step/call ref strings into an evidence_refs field and do NOT include an \"evidence_refs\" key — Python reconstructs full evidence_refs deterministically from evidence_ids.",
         'For preserved_contradiction_ids: output ID STRINGS ONLY, never contradiction text.',
         'IDs must come from SOURCE_CONTRADICTIONS shown above.',
         'Do not invent, summarize, paraphrase, merge, or synthesize contradiction text.',
@@ -285,6 +276,7 @@ def build_aggregation_prompt(
         "Keep update_focus state-facing and grounded, but do not describe state mutation.",
         "",
         "=== EXAMPLES ===",
+        'GOOD (merged_findings): [{"text": "Finding summary...", "evidence_ids": ["ev_0", "ev_2"]}]',
         'GOOD (ID only):  "preserved_contradiction_ids": ["contr_0", "contr_3"]',
         'BAD (no text):  "preserved_contradictions": ["some text here"]',
         'BAD (no text):  "preserved_contradiction_ids": ["Unknown ref that is not in SOURCE_CONTRADICTIONS"]',

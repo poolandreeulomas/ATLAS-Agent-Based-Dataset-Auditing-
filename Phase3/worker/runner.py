@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+import re
 from time import perf_counter
 from typing import Any, Callable
 
+from data.dataset_config import resolve_dataset_config
 from tools.registry import get_tool_capability_records
 from utils.openai_response import build_responses_create_kwargs, extract_response_text
 from worker.contracts import SCHEMA_VERSION, build_worker_output
@@ -25,6 +27,75 @@ from instrumentation import phase_start, phase_end, validation_result, worker_st
 
 
 WorkerCallable = Callable[[str], str]
+_CALL_SUFFIX_PATTERN = re.compile(r"(\d+_call_\d+)$")
+
+
+def _reconcile_worker_evidence_refs(
+    candidate_worker_result: dict[str, Any],
+    known_evidence_refs: set[str],
+) -> tuple[dict[str, Any], list[str]]:
+    """Deterministically resolve unambiguous call-suffix typos or prune stray refs when valid refs remain."""
+    raw_refs = candidate_worker_result.get("evidence_refs")
+    if not isinstance(raw_refs, list) or not known_evidence_refs:
+        return candidate_worker_result, []
+    valid_emitted = [r for r in raw_refs if isinstance(r, str) and r.strip() in known_evidence_refs]
+    if not valid_emitted:
+        return candidate_worker_result, []
+
+    reconciled: list[str] = []
+    notes: list[str] = []
+    for ref in raw_refs:
+        if not isinstance(ref, str) or not ref.strip():
+            continue
+        cleaned = ref.strip()
+        if cleaned in known_evidence_refs:
+            reconciled.append(cleaned)
+            continue
+        match = _CALL_SUFFIX_PATTERN.search(cleaned)
+        if match:
+            matches = [k for k in known_evidence_refs if k.endswith(f"_{match.group(1)}")]
+            if len(matches) == 1:
+                reconciled.append(matches[0])
+                notes.append(f"{cleaned}->{matches[0]}")
+                continue
+        notes.append(f"dropped:{cleaned}")
+
+    reconciled = list(dict.fromkeys(reconciled))
+    if not notes or not reconciled:
+        return candidate_worker_result, []
+    updated = dict(candidate_worker_result)
+    updated["evidence_refs"] = reconciled
+    return updated, notes
+
+
+def _collect_discovered_partner_features(
+    tool_events: list[dict[str, Any]],
+    *,
+    max_count: int = 2,
+) -> list[str]:
+    """Extract up to `max_count` partner features surfaced by prior tool calls."""
+    discovered: list[str] = []
+    seen: set[str] = set()
+    for event in tool_events:
+        if not isinstance(event, dict) or not event.get("execution_ok"):
+            continue
+        raw_out = event.get("raw_tool_output") if isinstance(event.get("raw_tool_output"), dict) else {}
+        meta = raw_out.get("meta") if isinstance(raw_out.get("meta"), dict) else {}
+        tool_result = event.get("tool_result") if isinstance(event.get("tool_result"), dict) else {}
+        observations = tool_result.get("observations") if isinstance(tool_result.get("observations"), dict) else {}
+        metrics = observations.get("metrics") if isinstance(observations.get("metrics"), dict) else {}
+
+        candidates = [
+            meta.get("feature_2"),
+            metrics.get("top_partner"),
+        ]
+        for cand in candidates:
+            if isinstance(cand, str) and cand.strip() and cand.strip() not in seen:
+                seen.add(cand.strip())
+                discovered.append(cand.strip())
+                if len(discovered) >= max_count:
+                    return discovered
+    return discovered
 
 
 def _step_mode(current_step: int, max_steps: int) -> str:
@@ -188,9 +259,10 @@ def run_worker(
     if task_validation["ok"] and runtime_refs_validation["ok"] and action_map_validation["ok"]:
         dataset_path = str(raw_worker_runtime_refs.get(
             "dataset_handles", {}).get("dataset_path") or "")
-        dataset_config = raw_worker_runtime_refs.get(
+        raw_dataset_config = raw_worker_runtime_refs.get(
             "dataset_handles", {}).get("dataset_config")
         try:
+            dataset_config = resolve_dataset_config(raw_dataset_config)
             runtime_dataset = prepare_worker_dataset(dataset_path, config=dataset_config)
             callable_to_use = llm_callable or _build_openai_worker_callable(
                 model_name, temperature)
@@ -198,10 +270,27 @@ def run_worker(
             max_retries = int(budget_rules.get("max_retries", 0) or 0)
             final_result_ready = False
 
+            active_memory: dict[str, Any] = dict(investigation_memory or {})
+            candidate_targets: list[str] = []
+            for rec in local_context_records:
+                if not isinstance(rec, dict):
+                    continue
+                for fname in rec.get("feature_names") or []:
+                    fname_str = str(fname or "").strip()
+                    if fname_str and fname_str != "__dataset__" and fname_str not in candidate_targets:
+                        candidate_targets.append(fname_str)
+            if not active_memory.get("high_priority_targets") and candidate_targets:
+                active_memory["high_priority_targets"] = candidate_targets[:5]
+            if not active_memory.get("remaining_targets") and not active_memory.get("verified_targets") and candidate_targets:
+                active_memory["remaining_targets"] = list(candidate_targets)
+            active_memory.setdefault("verified_targets", [])
+            prior_reasoning_notes: list[str] = []
+
             for step_index in range(1, max_steps + 1):
                 steps_used = step_index
                 attempt_index = 0
                 repair_note: str | None = None
+                prior_response: str | None = None
                 step_mode = _step_mode(step_index, max_steps)
                 allowed_decisions = _allowed_decisions_for_step(
                     step_index, max_steps)
@@ -221,7 +310,8 @@ def run_worker(
                         budget_rules=budget_rules,
                         current_step=step_index,
                         repair_note=repair_note,
-                        investigation_memory=investigation_memory,
+                        prior_response=prior_response,
+                        investigation_memory=active_memory,
                     )
                     prompt_snapshots.append(
                         {
@@ -262,6 +352,7 @@ def run_worker(
                             attempt_index += 1
                             retries_used += 1
                             repair_note = message
+                            prior_response = raw_response_text
                             retry_events.append(
                                 {
                                     "step_index": step_index,
@@ -319,6 +410,7 @@ def run_worker(
                             attempt_index += 1
                             retries_used += 1
                             repair_note = message
+                            prior_response = raw_response_text
                             retry_events.append(
                                 {
                                     "step_index": step_index,
@@ -332,6 +424,11 @@ def run_worker(
                         break
 
                     if parsed_step["decision"] == "continue":
+                        reasoning_summary = str(parsed_step.get("reasoning") or "").strip()
+                        if reasoning_summary:
+                            active_memory["current_strategy"] = reasoning_summary[:400]
+                            prior_reasoning_notes.append(f"step_{step_index} ({step_mode}): {reasoning_summary[:220]}")
+                            active_memory["prior_step_reasoning"] = list(prior_reasoning_notes[-3:])
                         termination_cause = "reasoning_step_completed"
                         break
 
@@ -339,6 +436,7 @@ def run_worker(
                         pending_tool_events: list[dict[str, Any]] = []
                         repair_reason = ""
                         needs_repair = False
+                        discovered_features = _collect_discovered_partner_features(tool_events, max_count=2)
                         for action_index, action_payload in enumerate(step_actions, start=1):
                             tool_event = execute_worker_action(
                                 action_payload,
@@ -350,6 +448,7 @@ def run_worker(
                                 capability_records=capability_records,
                                 runtime_dataset=runtime_dataset,
                                 local_context_index=local_context_index,
+                                expanded_features=discovered_features,
                             )
                             tool_event["step_index"] = step_index
                             tool_event["action_index"] = action_index
@@ -378,6 +477,7 @@ def run_worker(
                             attempt_index += 1
                             retries_used += 1
                             repair_note = repair_reason
+                            prior_response = raw_response_text
                             retry_events.append(
                                 {
                                     "step_index": step_index,
@@ -388,18 +488,63 @@ def run_worker(
                             )
                             continue
                         tool_events.extend(pending_tool_events)
+                        verified_list = list(active_memory.get("verified_targets") or [])
+                        for ev in pending_tool_events:
+                            if not (ev.get("ok") and ev.get("execution_ok")):
+                                continue
+                            act = ev.get("action") if isinstance(ev.get("action"), dict) else {}
+                            for key in ("feature_name", "related_feature_name"):
+                                tgt = str(act.get(key) or "").strip()
+                                if tgt and tgt != "__dataset__" and tgt not in verified_list:
+                                    verified_list.append(tgt)
+                        active_memory["verified_targets"] = verified_list
+                        verified_set = set(verified_list)
+                        remaining_list = [
+                            t for t in (active_memory.get("remaining_targets") or [])
+                            if str(t).strip() and str(t).strip() not in verified_set
+                        ]
+                        for partner_feat in _collect_discovered_partner_features(tool_events, max_count=4):
+                            if partner_feat not in verified_set and partner_feat not in remaining_list:
+                                remaining_list.append(partner_feat)
+                        active_memory["remaining_targets"] = remaining_list
                         termination_cause = "action_window_completed"
                         break
 
                     candidate_worker_result = dict(
                         parsed_step.get("worker_result", {}))
+                    known_refs = {event["call_id"] for event in tool_events}
                     final_result_validation = validate_worker_result(
                         candidate_worker_result,
                         expected_task_id=task_id,
                         expected_hypothesis_id=hypothesis_id,
-                        known_evidence_refs={event["call_id"]
-                                             for event in tool_events},
+                        known_evidence_refs=known_refs,
                     )
+                    if (
+                        not final_result_validation["ok"]
+                        and attempt_index >= max_retries
+                        and final_result_validation.get("errors")
+                        and all(err.get("field") == "evidence_refs" for err in final_result_validation["errors"])
+                    ):
+                        reconciled_result, reconcile_notes = _reconcile_worker_evidence_refs(
+                            candidate_worker_result,
+                            known_refs,
+                        )
+                        if reconcile_notes:
+                            candidate_worker_result = reconciled_result
+                            final_result_validation = validate_worker_result(
+                                candidate_worker_result,
+                                expected_task_id=task_id,
+                                expected_hypothesis_id=hypothesis_id,
+                                known_evidence_refs=known_refs,
+                            )
+                            retry_events.append(
+                                {
+                                    "step_index": step_index,
+                                    "attempt_index": attempt_index,
+                                    "reason": "; ".join(reconcile_notes),
+                                    "retry_kind": "deterministic_evidence_ref_reconciliation",
+                                }
+                            )
                     # Instrument final result validation
                     validation_result("worker", final_result_validation, batch_id=normalized_batch_id,
                                       round_id=normalized_round_id, task_id=task_id, hypothesis_id=hypothesis_id)
@@ -434,6 +579,7 @@ def run_worker(
                         attempt_index += 1
                         retries_used += 1
                         repair_note = message
+                        prior_response = raw_response_text
                         retry_events.append(
                             {
                                 "step_index": step_index,

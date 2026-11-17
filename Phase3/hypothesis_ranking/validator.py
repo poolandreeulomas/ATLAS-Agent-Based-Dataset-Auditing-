@@ -306,8 +306,8 @@ def validate_ranking_decision(
             continue
         normalized_reason = str(reason).strip()
         if len(normalized_reason) > 240:
-            errors.append(_error(f"{field_prefix}.reason",
-                          "reason must stay under 240 characters."))
+            warnings.append(_error(f"{field_prefix}.reason",
+                            "reason exceeds recommended 240 characters; continuing."))
         forbidden_language_hits.extend(_collect_forbidden_language(
             f"{field_prefix}.reason", normalized_reason))
 

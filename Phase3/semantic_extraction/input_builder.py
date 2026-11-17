@@ -119,6 +119,49 @@ def build_overview_summary_min(
             is_global=True,
         )
 
+    n_classes = basic_info.get("n_classes")
+    binary_counts = dict(basic_info.get("binary_class_counts", {}) or {})
+    class_dist = dict(basic_info.get("class_distribution", {}) or {})
+    n_normal = int(binary_counts.get("0", 0) or 0)
+    n_attack = int(binary_counts.get("1", 0) or 0)
+    total_rows = max(n_normal + n_attack, 0)
+    is_single_class = (isinstance(n_classes, int) and n_classes <= 1) or (total_rows > 0 and n_attack == 0)
+    partition_class_summary: dict[str, Any] = {
+        "n_classes": n_classes if isinstance(n_classes, int) else len(class_dist),
+        "n_normal": n_normal,
+        "n_attack": n_attack,
+        "is_single_class": is_single_class,
+        "class_distribution": class_dist,
+    }
+    if is_single_class:
+        add_record(
+            source_type="overview_summary",
+            source_name="class_distribution",
+            feature_names=[],
+            metric_names=["n_classes", "n_normal", "n_attack"],
+            observation_text=(
+                f"SINGLE-CLASS PARTITION DETECTED (n_classes={partition_class_summary['n_classes']}, "
+                f"n_normal={n_normal}, n_attack={n_attack}). Class-conditioned shortcuts and label "
+                "correlation checks are inapplicable; prioritize duplication, zero-variance, redundancy, "
+                "and baseline feature distributions."
+            ),
+            is_global=True,
+        )
+    elif total_rows > 0:
+        attack_share = round(n_attack / total_rows, 4)
+        partition_class_summary["attack_share"] = attack_share
+        add_record(
+            source_type="overview_summary",
+            source_name="class_distribution",
+            feature_names=[],
+            metric_names=["n_classes", "n_normal", "n_attack", "attack_share"],
+            observation_text=(
+                f"Partition class distribution has n_classes={partition_class_summary['n_classes']}, "
+                f"n_normal={n_normal}, n_attack={n_attack} (attack_share={attack_share:.4f})."
+            ),
+            is_global=True,
+        )
+
     top_features = list(partition_results.get("top_features", []) or [])
     for rank, feature_name in enumerate(top_features, start=1):
         add_record(
@@ -172,6 +215,65 @@ def build_overview_summary_min(
             ),
         )
 
+    # Emit connected redundancy clusters beyond the top-10 pairs so collinear groups aren't truncated
+    covered_pair_feats = {
+        str(p.get(k) or "").strip()
+        for p in sorted_redundancy[:10]
+        for k in ("feature_1", "feature_2")
+    }
+    adj: dict[str, set[str]] = {}
+    for pair in sorted_redundancy:
+        if abs(float(pair.get("correlation", 0.0))) < 0.98:
+            continue
+        f1 = str(pair.get("feature_1") or "").strip()
+        f2 = str(pair.get("feature_2") or "").strip()
+        if f1 and f2:
+            adj.setdefault(f1, set()).add(f2)
+            adj.setdefault(f2, set()).add(f1)
+    visited_cluster: set[str] = set()
+    emitted_clusters = 0
+    for node in sorted(adj.keys()):
+        if node in visited_cluster:
+            continue
+        comp: list[str] = []
+        queue = [node]
+        visited_cluster.add(node)
+        while queue:
+            cur = queue.pop(0)
+            comp.append(cur)
+            for nxt in sorted(adj.get(cur, ())):
+                if nxt not in visited_cluster:
+                    visited_cluster.add(nxt)
+                    queue.append(nxt)
+        if len(comp) >= 2 and (any(f not in covered_pair_feats for f in comp) or len(comp) >= 3):
+            comp_sorted = sorted(comp)
+            add_record(
+                source_type="dependency_observation",
+                source_name="redundancy_cluster",
+                feature_names=comp_sorted,
+                metric_names=["correlation"],
+                observation_text=(
+                    f"Redundancy cluster (|r|>=0.98) connects {len(comp_sorted)} features: "
+                    f"{', '.join(comp_sorted[:8])}."
+                ),
+            )
+            emitted_clusters += 1
+            if emitted_clusters >= 5:
+                break
+
+    shortcut_screening = dict(partition_results.get("shortcut_screening", {}) or {})
+    for feature_name, balanced_acc in list(shortcut_screening.items())[:5]:
+        add_record(
+            source_type="overview_summary",
+            source_name="nonlinear_shortcut_screen",
+            feature_names=[str(feature_name)],
+            metric_names=["cv_balanced_accuracy"],
+            observation_text=(
+                f"Fast non-linear tree screening found balanced_accuracy={float(balanced_acc):.4f} "
+                f"for {feature_name}."
+            ),
+        )
+
     feature_cardinality = dict(partition_results.get("feature_cardinality", {}) or {})
     cardinality_rows = sorted(
         [
@@ -199,7 +301,10 @@ def build_overview_summary_min(
 
     distribution_metrics = dict(partition_results.get("distribution_metrics", {}) or {})
     for feature_name in sorted(distribution_metrics.keys()):
-        metrics = dict(distribution_metrics.get(feature_name, {}) or {})
+        metrics = {
+            str(k): v
+            for k, v in dict(distribution_metrics.get(feature_name, {}) or {}).items()
+        }
         metric_names = sorted(metrics.keys())
         add_record(
             source_type="distribution_metric",
@@ -216,4 +321,6 @@ def build_overview_summary_min(
         "evidence_records": evidence_records,
         "feature_scope_refs": sorted(feature_scope_refs),
         "global_observation_refs": global_observation_refs,
+        "representative_features": list(top_features[:3]),
+        "partition_class_summary": partition_class_summary,
     }

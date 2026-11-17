@@ -16,7 +16,7 @@ from utils.run_logging import load_json, write_json
 DEFAULT_ROUND_REPORT_DIR = (
     Path(__file__).resolve().parent.parent / "logs" / "round_report_runs"
 )
-_RUN_INDEX_PATTERN = re.compile(r"^round_report_run_(?P<index>\d{3})_")
+_RUN_INDEX_PATTERN = re.compile(r"^round_report_run_(?P<index>\d+)_")
 
 
 def _format_tag(text: str | None) -> str:

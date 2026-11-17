@@ -8,6 +8,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+from sklearn.model_selection import StratifiedShuffleSplit
 from sklearn.neighbors import NearestNeighbors
 
 from data.dataset_config import DatasetConfig
@@ -67,7 +68,31 @@ def _compute_neighborhood_metrics(
         attack_label_mode,
     ).astype(int)
 
-    neighbor_count = min(5, retained_rows - 1)
+    # Deterministic stratified subsampling on large partitions to avoid O(N^2) bottlenecks
+    max_analyzed_rows = 10000
+    sampled = False
+    if retained_rows > 20000:
+        sampled = True
+        counts = np.bincount(y, minlength=2)
+        if counts.min() >= 2 and len(np.unique(y)) >= 2:
+            splitter = StratifiedShuffleSplit(
+                n_splits=1, train_size=max_analyzed_rows, random_state=42
+            )
+            sample_idx, _ = next(splitter.split(x, y))
+        else:
+            rng_sample = np.random.default_rng(42)
+            sample_idx = rng_sample.choice(retained_rows, size=max_analyzed_rows, replace=False)
+        x = x[sample_idx]
+        y = y[sample_idx]
+
+    # Deterministic permutation to break row-order bias on identical feature value ties
+    rng_perm = np.random.default_rng(42)
+    perm = rng_perm.permutation(len(x))
+    x = x[perm]
+    y = y[perm]
+
+    analyzed_rows = int(len(x))
+    neighbor_count = min(5, analyzed_rows - 1)
     if neighbor_count < 1:
         raise DatasetValidationError(
             "Neighborhood consistency analysis requires at least one neighbor per row."
@@ -101,13 +126,15 @@ def _compute_neighborhood_metrics(
         if group["label"].nunique() > 1:
             duplicate_conflict_rows += int(len(group))
     duplicate_conflict_rate = float(
-        duplicate_conflict_rows / retained_rows) if retained_rows else 0.0
+        duplicate_conflict_rows / analyzed_rows) if analyzed_rows else 0.0
     duplicate_cluster_rate = float(
-        duplicate_rows / retained_rows) if retained_rows else 0.0
+        duplicate_rows / analyzed_rows) if analyzed_rows else 0.0
 
     return {
         "neighbor_count": neighbor_count,
         "retained_rows": retained_rows,
+        "analyzed_rows": analyzed_rows,
+        "sampled": sampled,
         "coverage_ratio": float(retained_rows / len(df)) if len(df) else 0.0,
         "local_consistency_rate": local_consistency_rate,
         "inconsistency_rate": inconsistency_rate,

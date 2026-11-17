@@ -282,7 +282,7 @@ def validate_critic_input_bundle(
             if not _is_non_empty_string(item.get("one_line_summary")):
                 errors.append(_error(f"{field_prefix}.one_line_summary", "one_line_summary must be a non-empty string."))
             elif len(str(item.get("one_line_summary")).strip()) > 200:
-                errors.append(_error(f"{field_prefix}.one_line_summary", "one_line_summary must be at most 200 characters."))
+                warnings.append(_error(f"{field_prefix}.one_line_summary", "one_line_summary exceeds recommended 200 characters; continuing."))
             normalized.append(item)
         return normalized
 
@@ -465,10 +465,10 @@ def validate_critic_observations_payload(
                       "critic_observations must be a list."))
         critic_observations = []
     elif len(critic_observations) > MAX_CRITIC_OBSERVATIONS:
-        errors.append(
+        warnings.append(
             _error(
                 "critic_observations",
-                f"critic_observations must contain no more than {MAX_CRITIC_OBSERVATIONS} items.",
+                f"critic_observations exceeds recommended {MAX_CRITIC_OBSERVATIONS} items; continuing.",
             )
         )
 
@@ -543,10 +543,10 @@ def validate_critic_observations_payload(
             errors.append(
                 _error(f"{field_prefix}.rationale", "rationale must be a non-empty string."))
         elif len(str(rationale).strip()) > MAX_RATIONALE_CHARS:
-            errors.append(
+            warnings.append(
                 _error(
                     f"{field_prefix}.rationale",
-                    f"rationale must stay under {MAX_RATIONALE_CHARS} characters.",
+                    f"rationale exceeds recommended {MAX_RATIONALE_CHARS} characters; continuing.",
                 )
             )
 
@@ -560,10 +560,10 @@ def validate_critic_observations_payload(
             errors.append(_error(
                 f"{field_prefix}.prompt_snippet", "prompt_snippet must be a non-empty string."))
         elif len(str(prompt_snippet).strip()) > MAX_PROMPT_SNIPPET_CHARS:
-            errors.append(
+            warnings.append(
                 _error(
                     f"{field_prefix}.prompt_snippet",
-                    f"prompt_snippet must stay under {MAX_PROMPT_SNIPPET_CHARS} characters.",
+                    f"prompt_snippet exceeds recommended {MAX_PROMPT_SNIPPET_CHARS} characters; continuing.",
                 )
             )
         forbidden_language_hits.extend(

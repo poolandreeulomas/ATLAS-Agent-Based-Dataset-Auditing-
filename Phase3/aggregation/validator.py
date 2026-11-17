@@ -36,7 +36,6 @@ _AGGREGATION_HANDOFF_FIELDS = {
     "round_id",
     "hypothesis_id",
     "merged_findings",
-    "evidence_refs",
     "preserved_contradiction_ids",
     "open_gaps",
     "update_focus",
@@ -113,8 +112,70 @@ def _normalize_text(value: object) -> str:
     return " ".join(value.split())
 
 
+_RAW_CALL_REF_PATTERN = re.compile(r"\b[a-zA-Z0-9_-]+_step_\d+_call_\d+\b")
+
+
+def _extract_ungrounded_prose_refs(
+    texts: list[str],
+    known_evidence_refs: set[str],
+) -> list[str]:
+    if not known_evidence_refs:
+        return []
+    bad: list[str] = []
+    for text in texts:
+        if not isinstance(text, str):
+            continue
+        for match in _RAW_CALL_REF_PATTERN.findall(text):
+            if match not in known_evidence_refs and match not in bad:
+                bad.append(match)
+    return bad
+
+
+def _repair_structured_findings(
+    raw_findings: Any,
+    known_evidence_ids: set[str] | None,
+) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+    cleaned: list[dict[str, Any]] = []
+    seen_texts: set[str] = set()
+    pruned_ids: list[str] = []
+    for item in raw_findings:
+        if not isinstance(item, dict):
+            continue
+        text = _normalize_text(item.get("text"))
+        if not text or text in seen_texts:
+            continue
+        seen_texts.add(text)
+        raw_ids = item.get("evidence_ids") if isinstance(item.get("evidence_ids"), list) else []
+        kept_ids: list[str] = []
+        for eid in raw_ids:
+            if not _is_non_empty_string(eid):
+                continue
+            norm_eid = str(eid).strip()
+            if known_evidence_ids is not None and norm_eid not in known_evidence_ids:
+                pruned_ids.append(norm_eid)
+                continue
+            if norm_eid not in kept_ids:
+                kept_ids.append(norm_eid)
+        cleaned.append({"text": text, "evidence_ids": kept_ids})
+    actions = (
+        [
+            {
+                "field": "merged_findings",
+                "action": "prune_unknown_evidence_ids",
+                "reason": f"Removed ungrounded evidence_ids: {sorted(set(pruned_ids))}.",
+            }
+        ]
+        if pruned_ids
+        else []
+    )
+    return cleaned, actions
+
+
 def repair_aggregation_handoff(
     aggregation_handoff: dict[str, Any],
+    *,
+    known_evidence_refs: set[str] | None = None,
+    known_evidence_ids: set[str] | None = None,
 ) -> dict[str, Any]:
     raw = aggregation_handoff if isinstance(aggregation_handoff, dict) else {}
     repaired = dict(raw)
@@ -122,17 +183,23 @@ def repair_aggregation_handoff(
 
     repaired["update_focus"] = _normalize_text(repaired.get("update_focus"))
 
-    for field_name in ("merged_findings", "preserved_contradiction_ids", "open_gaps"):
+    if isinstance(repaired.get("merged_findings"), list):
+        repaired["merged_findings"], finding_actions = _repair_structured_findings(
+            repaired["merged_findings"],
+            known_evidence_ids,
+        )
+        repair_actions.extend(finding_actions)
+
+    for field_name in ("preserved_contradiction_ids", "open_gaps"):
         if not isinstance(repaired.get(field_name), list):
             continue
         normalized_items: list[str] = []
         seen: set[str] = set()
         for item in repaired[field_name]:
             text = _normalize_text(item)
-            if not text or text in seen:
-                continue
-            seen.add(text)
-            normalized_items.append(text)
+            if text and text not in seen:
+                seen.add(text)
+                normalized_items.append(text)
         if normalized_items != list(repaired[field_name]):
             repair_actions.append(
                 {
@@ -143,10 +210,7 @@ def repair_aggregation_handoff(
             )
         repaired[field_name] = normalized_items
 
-    return {
-        "repaired_output": repaired,
-        "repair_actions": repair_actions,
-    }
+    return {"repaired_output": repaired, "repair_actions": repair_actions}
 
 
 def validate_worker_result_set(
@@ -314,6 +378,89 @@ def validate_worker_result_set(
     )
 
 
+def _validate_structured_findings(
+    raw_merged_findings: Any,
+    *,
+    source_finding_count: int,
+    known_evidence_ids: set[str],
+    known_evidence_refs: set[str],
+) -> tuple[list[str], list[str], list[dict[str, str]]]:
+    errors: list[dict[str, str]] = []
+    finding_texts: list[str] = []
+    collected_ids: list[str] = []
+
+    if not isinstance(raw_merged_findings, list) or not all(
+        isinstance(item, dict) for item in raw_merged_findings
+    ):
+        errors.append(_issue(
+            "merged_findings",
+            "merged_findings must be a list of {text, evidence_ids} objects.",
+            severity=ValidationSeverity.FATAL,
+        ))
+        return finding_texts, collected_ids, errors
+
+    if source_finding_count > 0 and not raw_merged_findings:
+        errors.append(_issue(
+            "merged_findings",
+            "merged_findings must not be empty when worker findings are available.",
+            severity=ValidationSeverity.FATAL,
+        ))
+
+    total_valid_ids = 0
+    unknown_id_entries: list[tuple[int, str]] = []
+    for index, item in enumerate(raw_merged_findings):
+        extra_keys = sorted(set(item.keys()) - {"text", "evidence_ids"})
+        if extra_keys:
+            errors.append(_issue(
+                f"merged_findings[{index}]",
+                f"Unsupported finding keys: {extra_keys}.",
+                severity=ValidationSeverity.FATAL,
+            ))
+        text_val = item.get("text")
+        if not _is_non_empty_string(text_val):
+            errors.append(_issue(
+                f"merged_findings[{index}].text",
+                "Finding text must be a non-empty string.",
+                severity=ValidationSeverity.FATAL,
+            ))
+        else:
+            finding_texts.append(str(text_val).strip())
+
+        ev_ids = item.get("evidence_ids")
+        if not _is_string_list(ev_ids):
+            errors.append(_issue(
+                f"merged_findings[{index}].evidence_ids",
+                "evidence_ids must be a list of strings.",
+                severity=ValidationSeverity.FATAL,
+            ))
+            ev_ids = []
+        elif known_evidence_ids and not ev_ids:
+            errors.append(_issue(
+                f"merged_findings[{index}].evidence_ids",
+                "Each merged finding requires at least one evidence_id.",
+                severity=ValidationSeverity.FATAL,
+            ))
+        for eid in ev_ids:
+            norm_eid = str(eid).strip()
+            if known_evidence_ids and norm_eid not in known_evidence_ids:
+                unknown_id_entries.append((index, norm_eid))
+            else:
+                total_valid_ids += 1
+                collected_ids.append(norm_eid)
+
+    if unknown_id_entries:
+        sev = ValidationSeverity.REPAIRABLE if total_valid_ids > 0 else ValidationSeverity.FATAL
+        for idx, bad_eid in unknown_id_entries:
+            errors.append(_issue(
+                f"merged_findings[{idx}].evidence_ids",
+                f"Unknown evidence_id '{bad_eid}'.",
+                severity=sev,
+            ))
+    if not collected_ids and known_evidence_refs:
+        collected_ids = sorted(known_evidence_refs)
+    return finding_texts, collected_ids, errors
+
+
 def validate_aggregation_handoff(
     aggregation_handoff: dict[str, Any],
     *,
@@ -325,12 +472,14 @@ def validate_aggregation_handoff(
     source_contradiction_ids: set[str],
     source_gap_signal_count: int,
     source_finding_count: int,
+    known_evidence_ids: set[str] | None = None,
 ) -> dict[str, Any]:
     raw = aggregation_handoff if isinstance(aggregation_handoff, dict) else {}
     errors: list[dict[str, str]] = []
     warnings: list[dict[str, str]] = []
     repair_attempts: list[dict[str, Any]] = []
     forbidden_language_hits: list[dict[str, str]] = []
+    resolved_evidence_ids = set(known_evidence_ids) if known_evidence_ids is not None else set()
 
     if not isinstance(aggregation_handoff, dict):
         errors.append(_issue("aggregation_handoff",
@@ -359,28 +508,13 @@ def validate_aggregation_handoff(
             errors.append(_issue(
                 key, f"{key} must match '{expected_value}'.", severity=ValidationSeverity.FATAL))
 
-    merged_findings = raw.get("merged_findings")
-    if not _is_string_list(merged_findings):
-        errors.append(_issue(
-            "merged_findings", "merged_findings must be a list of strings.", severity=ValidationSeverity.FATAL))
-        merged_findings = []
-    elif source_finding_count > 0 and not merged_findings:
-        errors.append(_issue(
-            "merged_findings", "merged_findings must not be empty when worker findings are available.", severity=ValidationSeverity.FATAL))
-
-    evidence_refs = raw.get("evidence_refs")
-    if not _is_string_list(evidence_refs):
-        errors.append(_issue(
-            "evidence_refs", "evidence_refs must be a list of strings.", severity=ValidationSeverity.FATAL))
-        evidence_refs = []
-    else:
-        for evidence_ref in evidence_refs:
-            if evidence_ref not in known_evidence_refs:
-                errors.append(_issue(
-                    "evidence_refs", f"Unknown evidence_ref '{evidence_ref}'.", severity=ValidationSeverity.FATAL))
-    if merged_findings and not evidence_refs:
-        errors.append(_issue(
-            "evidence_refs", "merged_findings require at least one evidence_ref.", severity=ValidationSeverity.FATAL))
+    finding_texts, collected_evidence_refs, finding_errors = _validate_structured_findings(
+        raw.get("merged_findings"),
+        source_finding_count=source_finding_count,
+        known_evidence_ids=resolved_evidence_ids,
+        known_evidence_refs=known_evidence_refs,
+    )
+    errors.extend(finding_errors)
 
     preserved_contradiction_ids = raw.get("preserved_contradiction_ids")
     if not _is_string_list(preserved_contradiction_ids):
@@ -410,6 +544,13 @@ def validate_aggregation_handoff(
         errors.append(_issue(
             "open_gaps", "open_gaps must remain explicit when source limitations or non-success results exist.", severity=ValidationSeverity.FATAL))
 
+    for bad_prose_ref in _extract_ungrounded_prose_refs(finding_texts + list(open_gaps), known_evidence_refs):
+        errors.append(_issue(
+            "merged_findings",
+            f"Prose cited unknown evidence_ref '{bad_prose_ref}'.",
+            severity=ValidationSeverity.FATAL,
+        ))
+
     update_focus = raw.get("update_focus")
     if not _is_non_empty_string(update_focus):
         errors.append(_issue(
@@ -421,7 +562,7 @@ def validate_aggregation_handoff(
             severity=ValidationSeverity.WARNING,
         ))
 
-    for index, finding in enumerate(merged_findings):
+    for index, finding in enumerate(finding_texts):
         forbidden_language_hits.extend(_collect_forbidden_language(
             f"merged_findings[{index}]", finding))
     for index, gap in enumerate(open_gaps):
@@ -437,7 +578,7 @@ def validate_aggregation_handoff(
             for hit in forbidden_language_hits
         )
 
-    if known_evidence_refs and len(set(evidence_refs)) < min(1, len(known_evidence_refs)):
+    if known_evidence_refs and len(set(collected_evidence_refs)) < min(1, len(known_evidence_refs)):
         warnings.append(_issue(
             "evidence_refs", "aggregation_handoff retained very little source evidence provenance.", severity=ValidationSeverity.WARNING))
 
@@ -462,8 +603,8 @@ def validate_aggregation_handoff(
         repaired=False,
         repair_attempts=repair_attempts,
         stats={
-            "merged_finding_count": len(merged_findings),
-            "evidence_ref_count": len(evidence_refs),
+            "merged_finding_count": len(finding_texts),
+            "evidence_ref_count": len(collected_evidence_refs),
             "preserved_contradiction_count": len(preserved_contradiction_ids),
             "open_gap_count": len(open_gaps),
         },

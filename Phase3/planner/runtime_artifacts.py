@@ -11,7 +11,7 @@ from utils.run_logging import load_json, write_json
 
 
 DEFAULT_PLANNER_DIR = Path(__file__).resolve().parent.parent / "logs" / "planner_runs"
-_RUN_INDEX_PATTERN = re.compile(r"^planner_run_(?P<index>\d{3})_")
+_RUN_INDEX_PATTERN = re.compile(r"^planner_run_(?P<index>\d+)_")
 
 
 def _format_round_tag(round_id: str | None) -> str:

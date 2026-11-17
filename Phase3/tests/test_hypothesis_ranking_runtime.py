@@ -181,3 +181,22 @@ def test_run_hypothesis_ranking_rejects_invalid_ranking_state_before_calling_llm
     assert bundle["validation_report"]["ranking_state_validation"]["ok"] is False
     assert bundle["prompt_text"] == ""
     assert llm_called["value"] is False
+
+
+def test_validate_ranking_decision_warns_on_long_reason():
+    payload = _build_valid_response_payload()
+    payload["selection_rationales"][0]["reason"] = "r" * 260
+
+    report = validate_ranking_decision(
+        payload,
+        candidate_hypothesis_ids={"hyp-1", "hyp-2", "hyp-3"},
+        expected_batch_id="batch-001",
+        expected_round_id="round-001",
+        selection_budget=3,
+    )
+
+    assert report["ok"] is True
+    assert any(
+        "exceeds recommended 240 characters" in w["message"]
+        for w in report["warnings"]
+    )

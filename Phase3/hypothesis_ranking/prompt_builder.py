@@ -162,20 +162,8 @@ def build_hypothesis_ranking_prompt(
 
     return "\n".join(
         [
-            "=== CRITICAL OUTPUT COMPLIANCE REQUIREMENT ===",
-            "",
-            "THE OUTPUT CONTRACT IS THE HIGHEST PRIORITY REQUIREMENT IN THIS PROMPT.",
-            "",
-            "BEFORE RETURNING ANY RESPONSE:",
-            "",
-            "1. VERIFY THAT THE RESPONSE EXACTLY MATCHES THE REQUIRED OUTPUT SCHEMA.",
-            "2. VERIFY THAT NO REQUIRED FIELD IS MISSING.",
-            "3. VERIFY THAT NO EXTRA FIELD IS PRESENT.",
-            "4. VERIFY THAT ALL ENUM VALUES ARE VALID.",
-            "5. VERIFY THAT ALL REQUIRED LISTS ARE PRESENT AND CORRECTLY TYPED.",
-            "6. IF ANY PART OF THE RESPONSE WOULD VIOLATE THE OUTPUT CONTRACT, REVISE THE RESPONSE BEFORE RETURNING IT.",
-            "",
-            "OUTPUT CONTRACT COMPLIANCE TAKES PRIORITY OVER REASONING COMPLETENESS.",
+            "=== OUTPUT COMPLIANCE ===",
+            "Return exactly one valid JSON object matching the schema below (no markdown, no code fences, no extra fields).",
             "",
             "=== OUTPUT CONTRACT ===",
             _render_output_contract(),

@@ -36,48 +36,17 @@ def build_router_prompt(
     round_id: str,
     projected_planner_strategy: dict[str, Any],
     projected_router_context: dict[str, Any],
+    repair_note: str | None = None,
+    prior_response: str | None = None,
+    valid_local_context_refs: list[str] | None = None,
+    valid_action_classes: list[str] | None = None,
 ) -> str:
     hypothesis_id = projected_planner_strategy.get("hypothesis_id", "")
     max_tasks = projected_router_context.get("execution_budget", {}).get("max_tasks", 0)
 
-    return "\n".join(
-        [
-            "=== CRITICAL OUTPUT COMPLIANCE REQUIREMENT ===",
-            "",
-            "THE OUTPUT CONTRACT IS THE HIGHEST PRIORITY REQUIREMENT IN THIS PROMPT.",
-            "",
-            "BEFORE RETURNING ANY RESPONSE:",
-            "",
-            "1. VERIFY THAT THE RESPONSE EXACTLY MATCHES THE REQUIRED OUTPUT SCHEMA.",
-            "2. VERIFY THAT NO REQUIRED FIELD IS MISSING.",
-            "3. VERIFY THAT NO EXTRA FIELD IS PRESENT.",
-            "4. VERIFY THAT ALL ENUM VALUES ARE VALID.",
-            "5. VERIFY THAT ALL REQUIRED LISTS ARE PRESENT AND CORRECTLY TYPED.",
-            "6. IF ANY PART OF THE RESPONSE WOULD VIOLATE THE OUTPUT CONTRACT, REVISE THE RESPONSE BEFORE RETURNING IT.",
-            "",
-            "OUTPUT CONTRACT COMPLIANCE TAKES PRIORITY OVER REASONING COMPLETENESS.",
-            "",
-            "DO NOT RETURN AN APPROXIMATE RESPONSE.",
-            "DO NOT RETURN A PARTIALLY VALID RESPONSE.",
-            "DO NOT RETURN ADDITIONAL EXPLANATIONS.",
-            "DO NOT RETURN MARKDOWN.",
-            "DO NOT RETURN CODE FENCES.",
-            "",
-            "DO NOT INFER PERMITTED OUTPUTS.",
-            "DO NOT GENERALIZE THE SCHEMA.",
-            "ONLY EMIT FIELDS AND VALUES EXPLICITLY ALLOWED.",
-            "",
-            "FINAL CHECK:",
-            "",
-            "IMMEDIATELY BEFORE PRODUCING THE RESPONSE,",
-            "PERFORM A SELF-CHECK AGAINST THE OUTPUT RULES.",
-            "",
-            "IF THE RESPONSE DOES NOT SATISFY EVERY OUTPUT RULE,",
-            "REWRITE IT BEFORE RETURNING IT.",
-            "",
-            "OUTPUT VALIDITY IS MORE IMPORTANT THAN ANALYSIS QUALITY.",
-            "",
-            "RETURN ONLY A FULLY VALID OUTPUT OBJECT.",
+    lines = [
+            "=== OUTPUT COMPLIANCE ===",
+            "Return exactly one valid JSON object matching the schema below (no markdown, no code fences, no extra fields).",
             "",
             "=== ROLE ===",
             "You are the Phase 3A Router module.",
@@ -132,6 +101,8 @@ def build_router_prompt(
             "["
             "shortcut_verification"
             "]"
+            "EXCEPTION FOR DATASET-WIDE REFS:",
+            "When target_context_refs is strictly ['__dataset__'] (e.g., dataset-level duplication audit), ['duplication_verification'] IS the expected single-action scope and is NOT penalized as narrow.",
             "Do not add irrelevant action classes."
             "The goal is evidence diversity and uncertainty reduction, not action count."
             "When multiple action classes could provide independent evidence relevant to the task scope, include them.",
@@ -159,6 +130,9 @@ def build_router_prompt(
             "",
             "=== FIELD RULES ===",
             "allowed_actions: each value must be one of the provided `available_action_classes`. Do not include exact tool names.",
+            "Match `allowed_actions` to `action_class_capabilities` (`supported_scopes`, `required_inputs`) and `substrate_ref_features`:",
+            "- When a `substrate_ref_features` entry has `features == [\"__dataset__\"]`, cite its substrate ref ID (e.g. from `related_substrate_refs`) in `local_context_refs` — NEVER write `\"__dataset__\"` inside `local_context_refs` — and assign dataset-scoped `duplication_verification` rather than feature-only actions.",
+            "- If `partition_class_summary.is_single_class` is true, omit `shortcut_verification`, `label_association_verification`, and `distribution_distance_verification`; use single-class checks (`duplication_verification`, `structural_summary`, `cardinality_verification`, `relation_verification`).",
             "local_context_refs: each ref must appear in `related_substrate_refs` from the reduced routing context.",
             "stop_conditions: this field MUST be a non-empty list (use [] only if there are legitimately no stop conditions).",
             "All lists MUST be JSON arrays. Use [] for empty lists when semantically appropriate. Never emit null for any list field.",
@@ -176,4 +150,28 @@ def build_router_prompt(
             "=== REDUCED ROUTING CONTEXT ===",
             _render_json_block(projected_router_context),
         ]
-    )
+    if repair_note:
+        lines.extend([
+            "",
+            "REPAIR_NOTE:",
+            repair_note,
+        ])
+        if valid_local_context_refs:
+            lines.extend([
+                "",
+                "VALID_LOCAL_CONTEXT_REFS (use ONLY refs from this list inside local_context_refs):",
+                json.dumps(sorted(set(valid_local_context_refs)), ensure_ascii=True),
+            ])
+        if valid_action_classes:
+            lines.extend([
+                "",
+                "VALID_ACTION_CLASSES (use ONLY values from this list inside allowed_actions):",
+                json.dumps(sorted(set(valid_action_classes)), ensure_ascii=True),
+            ])
+        if prior_response:
+            lines.extend([
+                "",
+                "PREVIOUS_INVALID_RESPONSE (fix every error above; ensure every task_scope is <= 280 chars):",
+                prior_response[:4000],
+            ])
+    return "\n".join(lines)

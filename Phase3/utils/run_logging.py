@@ -14,7 +14,7 @@ from typing import Any
 
 
 DEFAULT_RUNS_DIR = Path(__file__).resolve().parent.parent / "logs" / "runs"
-_RUN_INDEX_PATTERN = re.compile(r"^run_(?P<index>\d{3})_")
+_RUN_INDEX_PATTERN = re.compile(r"^run_(?P<index>\d+)_")
 _PROMPT_SECTION_PATTERN = re.compile(r"^[A-Z][A-Z_ ()]+:$")
 
 

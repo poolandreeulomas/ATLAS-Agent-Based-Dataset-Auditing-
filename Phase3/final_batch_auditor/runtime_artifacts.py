@@ -13,7 +13,7 @@ from utils.run_logging import load_json, write_json
 DEFAULT_FINAL_BATCH_AUDITOR_DIR = (
     Path(__file__).resolve().parent.parent / "logs" / "final_batch_auditor_runs"
 )
-_RUN_INDEX_PATTERN = re.compile(r"^final_batch_audit_run_(?P<index>\d{3})_")
+_RUN_INDEX_PATTERN = re.compile(r"^final_batch_audit_run_(?P<index>\d+)_")
 
 
 def _format_batch_tag(batch_id: str | None) -> str:

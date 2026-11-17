@@ -13,6 +13,7 @@ import pandas as pd
 from data.dataset_config import DatasetConfig
 from tools.contracts import build_tool_capability_record
 from tools.cardinality_analysis import cardinality_analysis
+from tools.correlation import correlation
 from tools.dependency_concentration_analysis import dependency_concentration_analysis
 from tools.distribution_analysis import distribution_analysis
 from tools.duplication_analysis import duplication_analysis
@@ -63,10 +64,10 @@ def get_tool_capability_records() -> dict[str, dict[str, Any]]:
         "shortcut_analysis": build_tool_capability_record(
             tool_name="shortcut_analysis",
             epistemic_role="shortcut_verification",
-            supported_scopes=["feature"],
+            supported_scopes=["feature", "feature_pair"],
             required_inputs=["feature_name"],
             result_shape="feature_observation",
-            boundedness_notes="Uses a deterministic one-feature decision stump to test shortcut-like predictive leverage.",
+            boundedness_notes="Uses a deterministic one-feature stump (or optional two-feature depth-2 tree) to test shortcut-like predictive leverage.",
         ),
         "neighborhood_consistency_analysis": build_tool_capability_record(
             tool_name="neighborhood_consistency_analysis",
@@ -100,6 +101,14 @@ def get_tool_capability_records() -> dict[str, dict[str, Any]]:
             result_shape="feature_observation",
             boundedness_notes="Measures class-conditioned distribution distance using normalized 1D Wasserstein metric.",
         ),
+        "correlation": build_tool_capability_record(
+            tool_name="correlation",
+            epistemic_role="label_association_verification",
+            supported_scopes=["feature"],
+            required_inputs=["feature_name"],
+            result_shape="feature_observation",
+            boundedness_notes="Measures direct linear Pearson correlation between one numeric feature and the binary attack label.",
+        ),
     }
 
 
@@ -120,6 +129,7 @@ def get_tool_registry() -> dict[str, ToolFn]:
         "dependency_concentration_analysis": dependency_concentration_analysis,
         "duplication_analysis": duplication_analysis,
         "wasserstein": wasserstein,
+        "correlation": correlation,
     }
 
 
@@ -153,7 +163,7 @@ def run_tool(
         "dataset_frame": dataset_frame,
         "valid_numeric_features": valid_numeric_features,
     }
-    if tool_name == "feature_relation" and related_feature_name is not None:
+    if tool_name in {"feature_relation", "shortcut_analysis"} and related_feature_name is not None:
         tool_kwargs["related_feature_name"] = related_feature_name
 
     return tool(**tool_kwargs)

@@ -70,6 +70,7 @@ def run_planner(
     log_dir: str | None = None,
     replay_of: str | None = None,
     caller_mode: str = "cli",
+    max_retries: int = 1,
 ) -> dict[str, Any]:
     raw_ranking_decision = ranking_decision_min if isinstance(
         ranking_decision_min, dict) else {}
@@ -126,41 +127,82 @@ def run_planner(
 
     start_time = perf_counter()
     phase_start("planner", batch_id=batch_id, round_id=round_id)
+    retries_used = 0
+    retry_events: list[dict[str, Any]] = []
+    effective_max_retries = max(0, int(max_retries))
     if (
         ranking_decision_validation["ok"]
         and selected_context_validation["ok"]
         and planner_round_context_validation["ok"]
     ):
-        prompt_text = build_planner_prompt(
-            batch_id=batch_id,
-            round_id=round_id,
-            projected_selected_context=projected_selected_context,
-            projected_planner_round_context=projected_planner_round_context,
-            critic_guidance=raw_planner_round_context.get("critic_guidance") if isinstance(
-                raw_planner_round_context.get("critic_guidance"), list) else None,
+        callable_to_use = llm_callable or _build_openai_planner_callable(
+            model_name, temperature)
+        repair_note: str | None = None
+        prior_response: str | None = None
+        critic_guidance = (
+            raw_planner_round_context.get("critic_guidance")
+            if isinstance(raw_planner_round_context.get("critic_guidance"), list)
+            else None
         )
-        try:
-            callable_to_use = llm_callable or _build_openai_planner_callable(
-                model_name, temperature)
-            raw_response_text = str(callable_to_use(prompt_text) or "")
-            parsed_output = parse_planner_response(raw_response_text)
-            strategy_index = build_strategy_index(
-                raw_selected_context, parsed_output)
-            parse_validation = {"ok": True, "errors": [], "warnings": []}
-            output_validation = validate_planner_round_output(
-                parsed_output,
-                selected_hypothesis_ids=selected_hypothesis_ids,
-                expected_batch_id=batch_id,
-                expected_round_id=round_id,
-                known_tool_capability_refs=known_tool_refs,
+
+        for attempt_index in range(effective_max_retries + 1):
+            prompt_text = build_planner_prompt(
+                batch_id=batch_id,
+                round_id=round_id,
+                projected_selected_context=projected_selected_context,
+                projected_planner_round_context=projected_planner_round_context,
+                critic_guidance=critic_guidance,
+                repair_note=repair_note,
+                prior_response=prior_response,
             )
-        except ValueError as exc:
-            parse_validation = _report_error("raw_response", str(exc))
-            validation_result("planner", parse_validation,
-                              batch_id=batch_id, round_id=round_id)
-        except Exception as exc:  # pragma: no cover
-            parse_validation = _report_error("runtime", str(exc))
-            exception("planner", exc, round_id=round_id)
+            try:
+                raw_response_text = str(callable_to_use(prompt_text) or "")
+                parsed_output = parse_planner_response(raw_response_text)
+                strategy_index = build_strategy_index(
+                    raw_selected_context, parsed_output)
+                parse_validation = {"ok": True, "errors": [], "warnings": []}
+                output_validation = validate_planner_round_output(
+                    parsed_output,
+                    selected_hypothesis_ids=selected_hypothesis_ids,
+                    expected_batch_id=batch_id,
+                    expected_round_id=round_id,
+                    known_tool_capability_refs=known_tool_refs,
+                )
+                if output_validation["ok"]:
+                    break
+
+                err_messages = "; ".join(
+                    f"{err.get('field', '')}: {err.get('message', '')}"
+                    for err in list(output_validation.get("errors", []) or [])[:4]
+                )
+                if attempt_index < effective_max_retries:
+                    retries_used += 1
+                    repair_note = err_messages or "Planner output validation failed."
+                    prior_response = raw_response_text
+                    retry_events.append({
+                        "attempt_index": attempt_index + 1,
+                        "retry_kind": "output_repair",
+                        "reason": repair_note,
+                    })
+                    continue
+            except ValueError as exc:
+                parse_validation = _report_error("raw_response", str(exc))
+                validation_result("planner", parse_validation,
+                                  batch_id=batch_id, round_id=round_id)
+                if attempt_index < effective_max_retries:
+                    retries_used += 1
+                    repair_note = str(exc)
+                    prior_response = raw_response_text
+                    retry_events.append({
+                        "attempt_index": attempt_index + 1,
+                        "retry_kind": "parse_repair",
+                        "reason": repair_note,
+                    })
+                    continue
+            except Exception as exc:  # pragma: no cover
+                parse_validation = _report_error("runtime", str(exc))
+                exception("planner", exc, round_id=round_id)
+                break
 
     duration_ms = round((perf_counter() - start_time) * 1000.0, 3)
     validation_report = {
@@ -192,6 +234,8 @@ def run_planner(
         "model_name": model_name,
         "duration_ms": duration_ms,
         "status": status,
+        "retries_used": retries_used,
+        "retry_events": retry_events,
         "prompt_chars": len(prompt_text),
         "raw_response_chars": len(raw_response_text),
         "selected_count": len(selected_hypothesis_ids),

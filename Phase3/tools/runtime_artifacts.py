@@ -5,13 +5,15 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 import re
+import threading
 from typing import Any
 
 from utils.run_logging import load_json, write_json
 
 
 DEFAULT_TOOL_RUNS_DIR = Path(__file__).resolve().parent.parent / "logs" / "tool_runs"
-_TOOL_RUN_PATTERN = re.compile(r"^tool_run_(?P<index>\d{3})_")
+_TOOL_RUN_PATTERN = re.compile(r"^tool_run_(?P<index>\d+)_")
+_TOOL_DIR_LOCK = threading.Lock()
 
 
 def ensure_tool_runs_dir(log_dir: str | Path | None = None) -> Path:
@@ -59,13 +61,22 @@ def build_tool_run_artifact_paths(
     basename: str | None = None,
 ) -> dict[str, Path]:
     runs_dir = ensure_tool_runs_dir(log_dir)
-    run_basename = basename or build_tool_run_basename(
-        tool_name=tool_name,
-        target_scope=target_scope,
-        log_dir=runs_dir,
-    )
-    run_dir = runs_dir / run_basename
-    run_dir.mkdir(parents=True, exist_ok=True)
+    if basename:
+        run_dir = runs_dir / basename
+        run_dir.mkdir(parents=True, exist_ok=True)
+    else:
+        ts = datetime.now(UTC)
+        tool_slug = _slugify(tool_name)
+        scope_slug = _slugify(target_scope)
+        with _TOOL_DIR_LOCK:
+            index = get_next_tool_run_index(runs_dir)
+            while True:
+                run_dir = runs_dir / f"tool_run_{index:03d}_{ts.strftime('%d-%m')}_{tool_slug}_{scope_slug}"
+                try:
+                    run_dir.mkdir(parents=True, exist_ok=False)
+                    break
+                except FileExistsError:
+                    index += 1
     return {
         "run_dir": run_dir,
         "component_run_path": run_dir / "component_run.json",

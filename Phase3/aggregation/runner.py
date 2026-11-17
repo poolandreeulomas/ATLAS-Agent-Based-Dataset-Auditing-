@@ -23,6 +23,40 @@ def _report_error(field: str, message: str) -> dict[str, Any]:
     return {"ok": False, "errors": [{"field": field, "message": message}], "warnings": []}
 
 
+def _build_committed_handoff(
+    source_output: dict[str, Any],
+    *,
+    source_evidence_refs: list[str],
+    source_evidence_lookup: dict[str, str],
+    source_contradiction_lookup: dict[str, str],
+) -> dict[str, Any]:
+    handoff = dict(source_output)
+    handoff["preserved_contradictions"] = [
+        source_contradiction_lookup[cid]
+        for cid in source_output.get("preserved_contradiction_ids", [])
+        if cid in source_contradiction_lookup
+    ]
+    raw_findings = source_output.get("merged_findings", [])
+    merged_finding_records: list[dict[str, Any]] = []
+    if isinstance(raw_findings, list):
+        for item in raw_findings:
+            if not isinstance(item, dict):
+                continue
+            text = str(item.get("text") or "").strip()
+            resolved_refs = list(
+                dict.fromkeys(
+                    source_evidence_lookup[eid]
+                    for eid in item.get("evidence_ids", [])
+                    if isinstance(eid, str) and eid.strip() in source_evidence_lookup
+                )
+            )
+            merged_finding_records.append({"text": text, "evidence_refs": resolved_refs})
+    handoff["merged_finding_records"] = merged_finding_records
+    handoff["merged_findings"] = [rec["text"] for rec in merged_finding_records]
+    handoff["evidence_refs"] = list(source_evidence_refs)
+    return handoff
+
+
 def _build_openai_aggregation_callable(
     model_name: str,
     temperature: float = 0.0,
@@ -59,6 +93,8 @@ def run_aggregation(
     replay_of: str | None = None,
     caller_mode: str = "cli",
     source_run_dirs: list[str] | None = None,
+    planner_strategy: dict[str, Any] | None = None,
+    worker_tasks: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     raw_worker_result_set = worker_result_set if isinstance(
         worker_result_set, dict) else {}
@@ -78,11 +114,15 @@ def run_aggregation(
         raw_worker_result_set,
         expected_task_ids=sorted(expected_task_id_set),
         source_run_dirs=source_run_dirs,
+        planner_strategy=planner_strategy,
+        worker_tasks=worker_tasks,
     )
     overlap_diagnostics = list(
         normalized_inputs.get("overlap_diagnostics", []))
-    known_evidence_refs = set(
-        normalized_inputs.get("source_evidence_refs", []))
+    source_evidence_refs = list(normalized_inputs.get("source_evidence_refs", []))
+    known_evidence_refs = set(source_evidence_refs)
+    source_evidence_lookup = normalized_inputs.get("source_evidence_lookup", {})
+    known_evidence_ids = set(source_evidence_lookup.keys())
     source_contradictions = normalized_inputs.get("source_contradictions", [])
     source_contradiction_ids = {
         c["id"] for c in source_contradictions if isinstance(c, dict) and "id" in c
@@ -133,28 +173,22 @@ def run_aggregation(
                 source_contradiction_ids=source_contradiction_ids,
                 source_gap_signal_count=source_gap_signal_count,
                 source_finding_count=source_finding_count,
+                known_evidence_ids=known_evidence_ids,
             )
             handoff_validation = dict(initial_handoff_validation)
             if handoff_validation["ok"]:
-                # Reconstruct preserved_contradictions text from IDs
-                handoff_text = {
-                    "batch_id": parsed_output.get("batch_id"),
-                    "round_id": parsed_output.get("round_id"),
-                    "hypothesis_id": parsed_output.get("hypothesis_id"),
-                    "merged_findings": parsed_output.get("merged_findings", []),
-                    "evidence_refs": parsed_output.get("evidence_refs", []),
-                    "preserved_contradictions": [
-                        source_contradiction_lookup[cid]
-                        for cid in parsed_output.get("preserved_contradiction_ids", [])
-                        if cid in source_contradiction_lookup
-                    ],
-                    "open_gaps": parsed_output.get("open_gaps", []),
-                    "update_focus": parsed_output.get("update_focus", ""),
-                }
-                aggregation_handoff = dict(parsed_output)
-                aggregation_handoff["preserved_contradictions"] = handoff_text["preserved_contradictions"]
+                aggregation_handoff = _build_committed_handoff(
+                    parsed_output,
+                    source_evidence_refs=source_evidence_refs,
+                    source_evidence_lookup=source_evidence_lookup,
+                    source_contradiction_lookup=source_contradiction_lookup,
+                )
             elif handoff_validation.get("repairable"):
-                repair_result = repair_aggregation_handoff(parsed_output)
+                repair_result = repair_aggregation_handoff(
+                    parsed_output,
+                    known_evidence_refs=known_evidence_refs,
+                    known_evidence_ids=known_evidence_ids,
+                )
                 repaired_output = dict(
                     repair_result.get("repaired_output", {}))
                 repaired_validation = validate_aggregation_handoff(
@@ -167,15 +201,15 @@ def run_aggregation(
                     source_contradiction_ids=source_contradiction_ids,
                     source_gap_signal_count=source_gap_signal_count,
                     source_finding_count=source_finding_count,
+                    known_evidence_ids=known_evidence_ids,
                 )
                 repair_attempts.append(
                     {
                         "kind": "aggregation_handoff_repair",
                         "original_validation_report": initial_handoff_validation,
                         "repair_action": {
-                            "name": "normalize_and_truncate_update_focus",
-                            "field": "update_focus",
-                            "max_chars": 160,
+                            "name": "deterministic_handoff_repair",
+                            "fields": ["evidence_ids", "evidence_refs", "update_focus"],
                         },
                         "repair_details": repair_result.get("repair_actions", []),
                         "repaired_output": repaired_output,
@@ -190,7 +224,12 @@ def run_aggregation(
                     "repaired_output": repaired_output,
                 }
                 if repaired_validation["ok"]:
-                    aggregation_handoff = repaired_output
+                    aggregation_handoff = _build_committed_handoff(
+                        repaired_output,
+                        source_evidence_refs=source_evidence_refs,
+                        source_evidence_lookup=source_evidence_lookup,
+                        source_contradiction_lookup=source_contradiction_lookup,
+                    )
         except ValueError as exc:
             parse_validation = _report_error("raw_response", str(exc))
             validation_result("aggregation", parse_validation, batch_id=normalized_batch_id,

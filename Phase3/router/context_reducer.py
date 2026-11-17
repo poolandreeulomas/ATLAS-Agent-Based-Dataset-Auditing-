@@ -109,17 +109,33 @@ def project_router_context_min(
     execution_budget = raw.get("execution_budget") if isinstance(
         raw.get("execution_budget"), dict) else {}
 
+    available_action_classes = collect_known_action_classes(tool_refs, tool_catalog)
+    action_class_capabilities: list[dict[str, Any]] = []
+    seen_action_classes: set[str] = set()
+    for tool_ref in tool_refs:
+        record = tool_catalog.get(tool_ref, {})
+        if not isinstance(record, dict):
+            continue
+        action_class = _string_value(record.get("epistemic_role"))
+        if not action_class or action_class in seen_action_classes:
+            continue
+        seen_action_classes.add(action_class)
+        action_class_capabilities.append(
+            {
+                "action_class": action_class,
+                "supported_scopes": _string_list(record.get("supported_scopes")),
+                "required_inputs": _string_list(record.get("required_inputs")),
+                "boundedness_notes": _string_value(record.get("boundedness_notes")),
+            }
+        )
+
     # Reduce the routing context deliberately: avoid leaking exact tool names
-    # or internal shapes into the Router prompt. The Router only needs the
-    # `tool_capability_refs` and the `available_action_classes` to choose
-    # canonical action classes for worker tasks.
-    return {
+    # or internal shapes into the Router prompt. Expose canonical action classes
+    # and abstract scope/input capabilities for Worker task compatibility.
+    payload: dict[str, Any] = {
         "related_substrate_refs": _string_list(raw.get("related_substrate_refs")),
         "tool_capability_refs": tool_refs,
-        # Intentionally omit detailed `tool_capabilities` (tool_name,
-        # epistemic_role, result_shape) to reduce vocabulary leakage in
-        # prompts. Expose only the canonical action classes available.
-        "available_action_classes": collect_known_action_classes(tool_refs, tool_catalog),
+        "available_action_classes": available_action_classes,
         "execution_budget": {
             "max_worker_steps": execution_budget.get("max_worker_steps") if isinstance(execution_budget.get("max_worker_steps"), int) else 0,
             "max_tasks": execution_budget.get("max_tasks") if isinstance(execution_budget.get("max_tasks"), int) else 0,
@@ -127,6 +143,13 @@ def project_router_context_min(
         },
         "guardrails": _string_list(raw.get("guardrails")),
     }
+    if action_class_capabilities:
+        payload["action_class_capabilities"] = action_class_capabilities
+    if isinstance(raw.get("substrate_ref_features"), dict) and raw.get("substrate_ref_features"):
+        payload["substrate_ref_features"] = dict(raw["substrate_ref_features"])
+    if isinstance(raw.get("partition_class_summary"), dict) and raw.get("partition_class_summary"):
+        payload["partition_class_summary"] = dict(raw["partition_class_summary"])
+    return payload
 
 
 def build_task_bundle_index(router_output: dict[str, Any]) -> dict[str, Any]:

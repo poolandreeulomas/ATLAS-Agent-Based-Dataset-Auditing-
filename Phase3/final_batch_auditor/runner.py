@@ -118,6 +118,7 @@ def run_final_batch_auditor(
     caller_mode: str = "cli",
     is_final_batch: bool = False,
     batch_component_bundles: dict[str, Any] | None = None,
+    max_retries: int = 1,
 ) -> dict[str, Any]:
     request_id = f"final_batch_auditor_{uuid4().hex}"
     audit_context = build_final_batch_audit_context(
@@ -168,51 +169,89 @@ def run_final_batch_auditor(
     start_time = perf_counter()
     phase_start("final_batch_auditor", batch_id=batch_id,
                 state_version=state_version)
+    retries_used = 0
+    retry_events: list[dict[str, Any]] = []
+    effective_max_retries = max(0, int(max_retries))
     if input_validation["ok"] and source_state_validation["ok"] and terminal_gate["ok"]:
-        prompt_text = build_final_batch_auditor_prompt(
-            batch_id=batch_id,
-            final_audit_input=final_audit_input,
-            final_state_summary=final_state_summary,
-            round_history_summary=round_history_summary,
-            process_signal_summary=process_signal_summary,
+        callable_to_use = llm_callable or _build_openai_final_batch_auditor_callable(
+            model_name,
+            temperature,
         )
-        try:
-            callable_to_use = llm_callable or _build_openai_final_batch_auditor_callable(
-                model_name,
-                temperature,
+        repair_note: str | None = None
+        prior_response: str | None = None
+        sorted_refs = sorted(known_traceability_refs)
+
+        for attempt_index in range(effective_max_retries + 1):
+            prompt_text = build_final_batch_auditor_prompt(
+                batch_id=batch_id,
+                final_audit_input=final_audit_input,
+                final_state_summary=final_state_summary,
+                round_history_summary=round_history_summary,
+                process_signal_summary=process_signal_summary,
+                repair_note=repair_note,
+                prior_response=prior_response,
+                valid_traceability_refs=sorted_refs if repair_note else None,
             )
-            raw_response_text = str(callable_to_use(prompt_text) or "")
-            parsed_payload = parse_final_batch_auditor_response(
-                raw_response_text)
-            parse_validation = {"ok": True, "errors": [], "warnings": []}
-            report_validation = validate_debugging_audit_report(
-                parsed_payload,
-                expected_batch_id=batch_id,
-                known_traceability_refs=known_traceability_refs,
-            )
-            if report_validation["ok"]:
-                debugging_audit_report = build_debugging_audit_report(
-                    batch_id=batch_id,
-                    trajectory_summary=str(parsed_payload.get(
-                        "trajectory_summary", "") or ""),
-                    hypothesis_summary=str(parsed_payload.get(
-                        "hypothesis_summary", "") or ""),
-                    surviving_contradictions=list(
-                        parsed_payload.get("surviving_contradictions", [])),
-                    open_pressures=list(
-                        parsed_payload.get("open_pressures", [])),
-                    failure_summary=str(parsed_payload.get(
-                        "failure_summary", "") or ""),
-                    traceability_refs=list(
-                        parsed_payload.get("traceability_refs", [])),
+            try:
+                raw_response_text = str(callable_to_use(prompt_text) or "")
+                parsed_payload = parse_final_batch_auditor_response(
+                    raw_response_text)
+                parse_validation = {"ok": True, "errors": [], "warnings": []}
+                report_validation = validate_debugging_audit_report(
+                    parsed_payload,
+                    expected_batch_id=batch_id,
+                    known_traceability_refs=known_traceability_refs,
                 )
-        except ValueError as exc:
-            parse_validation = _report_error("raw_response", str(exc))
-            validation_result("final_batch_auditor", parse_validation,
-                              batch_id=batch_id, state_version=state_version)
-        except Exception as exc:  # pragma: no cover
-            parse_validation = _report_error("runtime", str(exc))
-            exception("final_batch_auditor", exc, round_id=state_version)
+                if report_validation["ok"]:
+                    debugging_audit_report = build_debugging_audit_report(
+                        batch_id=batch_id,
+                        trajectory_summary=str(parsed_payload.get(
+                            "trajectory_summary", "") or ""),
+                        hypothesis_summary=str(parsed_payload.get(
+                            "hypothesis_summary", "") or ""),
+                        surviving_contradictions=list(
+                            parsed_payload.get("surviving_contradictions", [])),
+                        open_pressures=list(
+                            parsed_payload.get("open_pressures", [])),
+                        failure_summary=str(parsed_payload.get(
+                            "failure_summary", "") or ""),
+                        traceability_refs=list(
+                            parsed_payload.get("traceability_refs", [])),
+                    )
+                    break
+
+                err_messages = "; ".join(
+                    str(err.get("message") or "")
+                    for err in list(report_validation.get("errors", []) or [])[:3]
+                )
+                if attempt_index < effective_max_retries:
+                    retries_used += 1
+                    repair_note = err_messages or "Debugging audit report validation failed."
+                    prior_response = raw_response_text
+                    retry_events.append({
+                        "attempt_index": attempt_index + 1,
+                        "retry_kind": "report_repair",
+                        "reason": repair_note,
+                    })
+                    continue
+            except ValueError as exc:
+                parse_validation = _report_error("raw_response", str(exc))
+                validation_result("final_batch_auditor", parse_validation,
+                                  batch_id=batch_id, state_version=state_version)
+                if attempt_index < effective_max_retries:
+                    retries_used += 1
+                    repair_note = str(exc)
+                    prior_response = raw_response_text
+                    retry_events.append({
+                        "attempt_index": attempt_index + 1,
+                        "retry_kind": "parse_repair",
+                        "reason": repair_note,
+                    })
+                    continue
+            except Exception as exc:  # pragma: no cover
+                parse_validation = _report_error("runtime", str(exc))
+                exception("final_batch_auditor", exc, round_id=state_version)
+                break
 
     duration_ms = round((perf_counter() - start_time) * 1000.0, 3)
     validation_report = {
@@ -249,6 +288,8 @@ def run_final_batch_auditor(
         "status": status,
         "terminal_gate_status": terminal_gate["status"],
         "report_committed": report_committed,
+        "retries_used": retries_used,
+        "retry_events": retry_events,
         "traceability_ref_count": len(debugging_audit_report.get("traceability_refs", [])),
         "round_ref_count": len(final_audit_input.get("round_artifact_refs", [])),
         "history_ref_count": len(final_audit_input.get("hypothesis_history_refs", [])),

@@ -254,3 +254,35 @@ def test_run_critic_normalizes_legacy_payloads(tmp_path: Path):
     assert bundle["critic_observations_payload"]["critic_observations"][0]["target_module"] == "planner"
     assert bundle["critic_observations_payload"]["critic_observations"][0]["prompt_snippet"].startswith(
         "Keep the next round")
+
+
+def test_run_critic_warns_on_long_fields_and_extra_observations(tmp_path: Path):
+    obs_template = {
+        "observation_type": "productive_active_line",
+        "target_module": "planner",
+        "priority": "high",
+        "hypothesis_ids": ["hyp-1"],
+        "rationale": "r" * 280,
+        "guidance": "Keep the next round focused on one check.",
+        "prompt_snippet": "p" * 210,
+    }
+    observations = [
+        {**obs_template, "observation_id": f"obs_warn_{idx}"}
+        for idx in range(4)
+    ]
+    bundle = _run_critic(
+        tmp_path,
+        {
+            "batch_id": "batch-001",
+            "round_id": "round-001",
+            "critic_observations": observations,
+        },
+    )
+
+    assert bundle["component_run"]["status"] == "ok"
+    val = bundle["validation_report"]["critic_observations_validation"]
+    assert val["ok"] is True
+    messages = [w["message"] for w in val["warnings"]]
+    assert any("exceeds recommended 3 items" in m for m in messages)
+    assert any("rationale exceeds recommended" in m for m in messages)
+    assert any("prompt_snippet exceeds recommended" in m for m in messages)

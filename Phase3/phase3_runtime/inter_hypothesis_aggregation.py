@@ -25,7 +25,7 @@ PROMPT_VERSION = "phase3a.inter_hypothesis_aggregation.prompt.v1"
 DEFAULT_INTER_HYPOTHESIS_DIR = Path(__file__).resolve(
 ).parent.parent / "logs" / "inter_hypothesis_aggregation_runs"
 _RUN_INDEX_PATTERN = re.compile(
-    r"^inter_hypothesis_aggregation_run_(?P<index>\d{3})_")
+    r"^inter_hypothesis_aggregation_run_(?P<index>\d+)_")
 
 
 def _string_value(value: object) -> str:
@@ -236,6 +236,8 @@ def build_inter_hypothesis_prompt(
     round_id: str,
     selected_hypothesis_ids: list[str],
     source_hypothesis_records: list[dict[str, Any]],
+    repair_feedback: str | None = None,
+    prior_response: str | None = None,
 ) -> str:
     sections = [
         "",
@@ -299,8 +301,8 @@ def build_inter_hypothesis_prompt(
         "Return exactly one JSON object.",
         "The object must contain exactly batch_id, round_id, selected_hypothesis_ids, and source_hypothesis_records.",
         "Keep source_hypothesis_records in the same order as selected_hypothesis_ids.",
-        "Preserve findings, contradictions, limitations, open gaps, confidence signals, evidence references, and provenance.",
-        "Only remove exact redundancy when meaning, provenance, and uncertainty remain fully preserved.",
+        "Preserve all strings in merged_findings, evidence_refs, preserved_contradictions, open_gaps, limitations, and confidence_signals VERBATIM (exact character-for-character copy; do not rephrase or drop items across records) and copy all provenance fields verbatim.",
+        "Only remove exact intra-record string duplicates when meaning, provenance, and uncertainty remain fully preserved.",
         "Do not create graphs, edges, inference networks, or topology layers.",
         "Do not flatten all hypotheses into a single list of findings.",
         _json_block(
@@ -334,6 +336,22 @@ def build_inter_hypothesis_prompt(
             }
         ),
     ]
+    if repair_feedback:
+        sections.extend(
+            [
+                "",
+                "REPAIR_FEEDBACK_FROM_PREVIOUS_ATTEMPT:",
+                str(repair_feedback).strip(),
+                "Fix every reported validation issue above while keeping all source strings and provenance fields verbatim.",
+            ]
+        )
+        if prior_response:
+            sections.extend(
+                [
+                    "PREVIOUS_INVALID_RESPONSE_EXCERPT:",
+                    str(prior_response)[:1200],
+                ]
+            )
     return "\n".join(sections).strip() + "\n"
 
 
@@ -682,6 +700,7 @@ def run_inter_hypothesis_aggregation(
     log_dir: str | None = None,
     replay_of: str | None = None,
     caller_mode: str = "cli",
+    max_retries: int = 1,
 ) -> dict[str, Any]:
     normalized_batch_id = _string_value(batch_id) or "unknown_batch"
     normalized_round_id = _string_value(round_id) or "unknown_round"
@@ -701,33 +720,67 @@ def run_inter_hypothesis_aggregation(
         "raw_response", "Model response was not produced.")
     core_validation: dict[str, Any] = _report_error(
         "parsed_output", "Parsed output was not produced.")
+    retries_used = 0
+    retry_events: list[dict[str, Any]] = []
 
     start_time = perf_counter()
     phase_start("inter_hypothesis_aggregation",
                 batch_id=normalized_batch_id, round_id=normalized_round_id)
     try:
-        prompt_text = build_inter_hypothesis_prompt(
-            batch_id=normalized_batch_id,
-            round_id=normalized_round_id,
-            selected_hypothesis_ids=normalized_selected_ids,
-            source_hypothesis_records=source_hypothesis_records,
-        )
         callable_to_use = llm_callable or _llm_callable_for(
             model_name, temperature)
-        raw_response_text = str(callable_to_use(prompt_text) or "")
-        parsed_core = parse_inter_hypothesis_response(raw_response_text)
-        parse_validation = {"ok": True, "errors": [], "warnings": []}
-        core_validation = validate_inter_hypothesis_artifact(
-            parsed_core,
-            expected_batch_id=normalized_batch_id,
-            expected_round_id=normalized_round_id,
-            selected_hypothesis_ids=normalized_selected_ids,
-            source_aggregation_bundles=source_aggregation_bundles,
-        )
-    except ValueError as exc:
-        parse_validation = _report_error("raw_response", str(exc))
-        exception("inter_hypothesis_aggregation",
-                  exc, round_id=normalized_round_id)
+        attempt_limit = 1 + max(0, int(max_retries))
+        repair_feedback: str | None = None
+        prior_response: str | None = None
+        for attempt in range(attempt_limit):
+            prompt_text = build_inter_hypothesis_prompt(
+                batch_id=normalized_batch_id,
+                round_id=normalized_round_id,
+                selected_hypothesis_ids=normalized_selected_ids,
+                source_hypothesis_records=source_hypothesis_records,
+                repair_feedback=repair_feedback,
+                prior_response=prior_response,
+            )
+            raw_response_text = str(callable_to_use(prompt_text) or "")
+            parsed_core = {}
+            core_validation = _report_error(
+                "parsed_output", "Parsed output was not produced.")
+            try:
+                parsed_core = parse_inter_hypothesis_response(raw_response_text)
+                parse_validation = {"ok": True, "errors": [], "warnings": []}
+                core_validation = validate_inter_hypothesis_artifact(
+                    parsed_core,
+                    expected_batch_id=normalized_batch_id,
+                    expected_round_id=normalized_round_id,
+                    selected_hypothesis_ids=normalized_selected_ids,
+                    source_aggregation_bundles=source_aggregation_bundles,
+                )
+            except ValueError as exc:
+                parse_validation = _report_error("raw_response", str(exc))
+                exception("inter_hypothesis_aggregation",
+                          exc, round_id=normalized_round_id)
+
+            attempt_ok = bool(parse_validation.get("ok", False)) and bool(
+                core_validation.get("ok", False))
+            if attempt_ok or attempt + 1 >= attempt_limit:
+                break
+
+            combined_errors = list(parse_validation.get("errors", [])) + list(
+                core_validation.get("errors", []))
+            error_summary = "; ".join(
+                f"{item.get('field', 'unknown')}: {item.get('message', '')}"
+                for item in combined_errors[:8]
+            ) or "Validation failed."
+            retries_used += 1
+            retry_events.append(
+                {
+                    "attempt": attempt + 1,
+                    "error_count": len(combined_errors),
+                    "error_summary": error_summary,
+                }
+            )
+            repair_feedback = error_summary
+            prior_response = raw_response_text
     except Exception as exc:  # pragma: no cover
         parse_validation = _report_error("runtime", str(exc))
         exception("inter_hypothesis_aggregation",
@@ -771,6 +824,8 @@ def run_inter_hypothesis_aggregation(
         "preserved_open_gap_count": sum(len(record.get("open_gaps", [])) for record in source_hypothesis_records),
         "preserved_limitation_count": sum(len(record.get("limitations", [])) for record in source_hypothesis_records),
         "preserved_evidence_ref_count": sum(len(record.get("evidence_refs", [])) for record in source_hypothesis_records),
+        "retries_used": retries_used,
+        "retry_events": retry_events,
     }
     replay_metadata = {
         "request_id": f"inter_hypothesis_aggregation_{datetime.now(UTC).timestamp():.0f}",

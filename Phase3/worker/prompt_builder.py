@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from tools.contracts import extract_compact_tool_summary
+
 
 def _json_block(payload: Any) -> str:
     return json.dumps(payload, indent=2, ensure_ascii=True)
@@ -30,6 +32,8 @@ def _history_snapshot(tool_events: list[dict[str, Any]]) -> list[dict[str, Any]]
                 error_message = str(first_limitation.get("message") or "")
             elif isinstance(first_limitation, str):
                 error_message = first_limitation
+        action_name = str(action.get("action_class") or event.get("tool_name") or "")
+        summary_metrics = extract_compact_tool_summary(action_name, observations)
         snapshot.append(
             {
                 "step_index": event.get("step_index"),
@@ -41,6 +45,7 @@ def _history_snapshot(tool_events: list[dict[str, Any]]) -> list[dict[str, Any]]
                 "related_feature_name": action.get("related_feature_name"),
                 "status": tool_result.get("status"),
                 "signals": observations.get("signals", []),
+                "summary_metrics": summary_metrics,
                 "error_message": error_message,
             }
         )
@@ -64,7 +69,8 @@ def _render_action_contract() -> str:
     {
       "action_class": string,
       "context_ref": string,
-      "feature_name": string
+      "feature_name": string,
+      "related_feature_name": string (optional - omit unless checking a feature pair)
     }
   ]
 }"""
@@ -265,7 +271,7 @@ def _build_investigation_memory(
     else:
         memory = {}
 
-    return {
+    result = {
         "task_goal": memory.get("task_goal", "Not yet defined."),
         "current_strategy": memory.get("current_strategy", "Not yet defined."),
         "high_priority_targets": list(memory.get("high_priority_targets", [])),
@@ -275,6 +281,9 @@ def _build_investigation_memory(
         "completion_criteria": list(memory.get("completion_criteria", [])),
         "constraints": list(memory.get("constraints", [])),
     }
+    if memory.get("prior_step_reasoning"):
+        result["prior_step_reasoning"] = list(memory["prior_step_reasoning"])
+    return result
 
 
 def _build_coverage_tracking(
@@ -411,6 +420,7 @@ def build_worker_prompt(
     budget_rules: dict[str, Any],
     current_step: int,
     repair_note: str | None = None,
+    prior_response: str | None = None,
     investigation_memory: dict[str, Any] | None = None,
 ) -> str:
     task_id = str(worker_task.get("task_id") or "unknown_task")
@@ -465,68 +475,11 @@ def build_worker_prompt(
     elif is_action_stage:
         step_rules.extend(
             [
-                "This is an action window.",
-                "Action windows exist for evidence acquisition.",
-                "The default expectation during an action window is to acquire evidence, not to preserve budget.",
-                "",
-                "When multiple bounded and non-redundant actions can reduce uncertainty, return all of them in the same action window.",
-                "Do not stop after identifying a single useful action if additional useful actions remain available.",
-                "",
-                "Evaluate uncertainty globally across the current task and ask:",
-                "- What remains unresolved?",
-                "- What evidence would reduce that uncertainty?",
-                "- Which available actions can obtain that evidence?",
-                "",
-                "Prefer the set of actions that maximizes uncertainty reduction rather than the first action that appears useful.",
-                "",
-                "ACTION BUDGET UTILIZATION",
-                "Action windows exist for evidence acquisition.",
-                "The default expectation is to acquire evidence.",
-                "Do not preserve budget when useful evidence can still be obtained.",
-                "When multiple bounded and non-redundant actions can reduce uncertainty, return all of them.",
-                "Do not stop after identifying a single useful action if additional useful actions remain available.",
-                "Evaluate:",
-                "- unresolved questions",
-                "- unresolved targets",
-                "- remaining uncertainty",
-                "- remaining verification opportunities",
-                "and select the set of actions that maximizes uncertainty reduction.",
-                "",
-                "MULTI-ACTION GUIDANCE",
-                "Good:",
-                "* 4 unresolved questions",
-                "* 4 useful actions",
-                "* return 4 actions",
-                "",
-                "Good:",
-                "* 3 unresolved questions",
-                "* 2 useful actions",
-                "* return 2 actions",
-                "",
-                "Poor:",
-                "* 5 unresolved questions",
-                "* 4 useful actions",
-                "* return only 1 action",
-                "",
-                "CONTINUE JUSTIFICATION RULE",
-                "Returning decision='continue' during an action window requires justification.",
-                "Only return continue when:",
-                "- all important task questions are resolved,",
-                "- all meaningful verification opportunities are exhausted,",
-                "- remaining actions would be substantially redundant,",
-                "- no meaningful uncertainty reduction remains possible.",
-                "If useful evidence can still be acquired, prefer actions.",
-                "",
-                "CONSISTENCY RULE",
-                "Do not claim:",
-                "- verification opportunities remain",
-                "- uncertainty remains",
-                "- confirmation remains possible",
-                "and then return decision='continue'.",
-                "These statements require corresponding action requests unless no bounded action can address them.",
-                "",
-                "Previous actions are already recorded in EXECUTION_HISTORY.",
-                "Avoid repeatedly collecting indirect evidence around the same candidate when direct verification is already feasible.",
+                "This is an action window for grounded evidence acquisition.",
+                "Select the non-redundant actions (typically 2-4 when multiple distinct questions or targets remain) that maximize uncertainty reduction.",
+                "Every action inside this step's actions[] array must target a unique (action_class, feature_name, related_feature_name); never emit duplicate actions in the same step.",
+                "Do not repeat an already completed (action_class, feature_name) check recorded in EXECUTION_HISTORY.",
+                "Only return decision='continue' if all unresolved questions are answered or no non-redundant bounded actions remain.",
             ]
         )
 
@@ -543,7 +496,8 @@ def build_worker_prompt(
                 "related_feature_name is OPTIONAL.",
                 "IF NOT REQUIRED, OMIT THE FIELD COMPLETELY.",
                 "DO NOT EMIT related_feature_name WITH '', ' ', null, OR ANY EMPTY VALUE.",
-                "ONLY INCLUDE related_feature_name FOR RELATIONSHIP-STYLE ACTIONS THAT REQUIRE A SECOND FEATURE.",
+                "ONLY INCLUDE related_feature_name FOR PAIRWISE ACTIONS (relation_verification OR BIVARIATE shortcut_verification).",
+                "You may follow up to 2 partner features surfaced in EXECUTION_HISTORY summary_metrics (top_partner or pair).",
                 "",
                 "IF decision='continue':",
                 _render_reasoning_only_contract(),
@@ -559,6 +513,11 @@ def build_worker_prompt(
                 "This is the final synthesis step.",
                 "Do not propose actions.",
                 "Return decision='finish' with the authoritative worker_result for this task.",
+                "EPISTEMIC HONESTY RULES:",
+                "- Report ONLY metrics, signals, and sample sizes actually observed in EXECUTION_HISTORY.",
+                "- Distinguish correlation (label_corr / pearson_corr) from shortcut predictability (cv_balanced_acc) and from row-identical equivalence.",
+                "- Never claim temporal evolution, cross-partition drift, causal mechanisms, or deduplication effects unless a tool actually tested them.",
+                "- If extreme_class_imbalance or low minority_support (<100) appears, cite the minority sample size alongside cv_balanced_acc.",
             ]
         )
 
@@ -586,42 +545,8 @@ def build_worker_prompt(
         "Context summaries are not equivalent to locally observed evidence.",
         "When no local evidence exists yet, budget remains available, unresolved tensions remain, and bounded actions are available, prefer bounded evidence acquisition before finishing inconclusive.",
         "",
-        "=== CRITICAL OUTPUT COMPLIANCE REQUIREMENT ===",
-        "",
-        "THE OUTPUT CONTRACT IS THE HIGHEST PRIORITY REQUIREMENT IN THIS PROMPT.",
-        "",
-        "BEFORE RETURNING ANY RESPONSE:",
-        "",
-        "1. VERIFY THAT THE RESPONSE EXACTLY MATCHES THE REQUIRED OUTPUT SCHEMA.",
-        "2. VERIFY THAT NO REQUIRED FIELD IS MISSING.",
-        "3. VERIFY THAT NO EXTRA FIELD IS PRESENT.",
-        "4. VERIFY THAT ALL ENUM VALUES ARE VALID.",
-        "5. VERIFY THAT ALL REQUIRED LISTS ARE PRESENT AND CORRECTLY TYPED.",
-        "6. IF ANY PART OF THE RESPONSE WOULD VIOLATE THE OUTPUT CONTRACT, REVISE THE RESPONSE BEFORE RETURNING IT.",
-        "",
-        "OUTPUT CONTRACT COMPLIANCE TAKES PRIORITY OVER REASONING COMPLETENESS.",
-        "",
-        "DO NOT RETURN AN APPROXIMATE RESPONSE.",
-        "DO NOT RETURN A PARTIALLY VALID RESPONSE.",
-        "DO NOT RETURN ADDITIONAL EXPLANATIONS.",
-        "DO NOT RETURN MARKDOWN.",
-        "DO NOT RETURN CODE FENCES.",
-        "",
-        "DO NOT INFER PERMITTED OUTPUTS.",
-        "DO NOT GENERALIZE THE SCHEMA.",
-        "ONLY EMIT FIELDS AND VALUES EXPLICITLY ALLOWED.",
-        "",
-        "FINAL CHECK:",
-        "",
-        "IMMEDIATELY BEFORE PRODUCING THE RESPONSE,",
-        "PERFORM A SELF-CHECK AGAINST THE OUTPUT RULES.",
-        "",
-        "IF THE RESPONSE DOES NOT SATISFY EVERY OUTPUT RULE,",
-        "REWRITE IT BEFORE RETURNING IT.",
-        "",
-        "OUTPUT VALIDITY IS MORE IMPORTANT THAN ANALYSIS QUALITY.",
-        "",
-        "RETURN ONLY A FULLY VALID OUTPUT OBJECT.",
+        "=== OUTPUT COMPLIANCE ===",
+        "Return exactly one valid JSON object matching the schema below (no markdown, no code fences, no extra fields).",
         "",
         "HIGH-VALUE VERIFICATION RULES:",
         "When local evidence suggests that a specific feature or small feature set may act as a shortcut-like signal, label-sensitive separator, leakage candidate, or unusually strong predictor, direct verification should be treated as HIGH VALUE evidence acquisition.",
@@ -658,8 +583,8 @@ def build_worker_prompt(
         _json_block(local_context_records),
     ]
 
-    # Phase 2: Feature summaries injected only during bootstrap (step 1)
-    if investigation_stage == "bootstrap":
+    # Phase 2: Feature summaries injected through first action window (steps 1-3)
+    if investigation_stage in {"bootstrap", "strategy_refinement", "evidence_acquisition_1"}:
         feature_summaries = _build_feature_summaries(local_context_records)
         if feature_summaries:
             sections.extend([
@@ -667,9 +592,7 @@ def build_worker_prompt(
                 "FEATURE_SUMMARIES:",
                 _json_block(feature_summaries),
                 "",
-                "These are bootstrap information to help initialize your investigation.",
-                "They will not appear in subsequent steps.",
-                "Use them to identify suspicious features and prioritize investigations.",
+                "Use these grounded feature summaries through initial evidence acquisition to prioritize direct verification.",
             ])
 
     # Phase 3: Investigation memory — system-provided reference state
@@ -745,7 +668,31 @@ def build_worker_prompt(
             "",
             "REPAIR_NOTE:",
             repair_note,
-            "Correct the last response and return one valid JSON object now.",
         ])
+        if is_final_synthesis and tool_events:
+            valid_call_ids = list(dict.fromkeys(
+                str(event.get("call_id"))
+                for event in tool_events
+                if isinstance(event, dict) and event.get("call_id")
+            ))
+            if valid_call_ids:
+                sections.extend([
+                    "",
+                    "VALID_EVIDENCE_REFS:",
+                    _json_block(valid_call_ids),
+                    "Use ONLY call_id strings listed in VALID_EVIDENCE_REFS for evidence_refs.",
+                ])
+        if prior_response:
+            bounded_prior = prior_response if len(prior_response) <= 2500 else (
+                prior_response[:2500] + "\n...[truncated]..."
+            )
+            sections.extend([
+                "",
+                "PREVIOUS_INVALID_RESPONSE:",
+                bounded_prior,
+            ])
+        sections.append(
+            "Correct the last response and return one valid JSON object now."
+        )
 
     return "\n".join(sections).strip() + "\n"

@@ -3198,6 +3198,7 @@ def render_custom_dataset_preflight_review(summary: dict[str, object]) -> str:
         ("label_column", str(summary.get("selected_label_column", "none"))),
         ("normal_value", str(summary.get("selected_normal_value", "none"))),
         ("unique_classes", str(summary.get("unique_classes_preview", ""))),
+        ("ignored_columns", str(summary.get("ignored_columns_preview", "none"))),
     ]
 
     sections = [
@@ -3221,6 +3222,7 @@ def render_custom_dataset_preflight_review(summary: dict[str, object]) -> str:
             ("1", "Confirm and Select Dataset"),
             ("2", "Change Label Column"),
             ("3", "Change Benign/Normal Class Value"),
+            ("4", "Edit Ignored Columns (Exclude Sibling Labels)"),
             ("B", "Cancel / Re-enter Path"),
             ("Q", "Quit"),
         ]
@@ -3252,6 +3254,33 @@ def render_column_selection_menu(columns: list[str], current_column: str | None)
         *(_section("Actions", _menu_lines([("B", "Cancel")]))),
     ]
     return _block("Select Label Column", lines)
+
+
+def render_ignored_columns_menu(
+    columns: list[str],
+    ignored_columns: list[str],
+    label_column: str | None,
+) -> str:
+    ignored_set = set(ignored_columns)
+    selectable = [col for col in columns if col != label_column]
+    lines = [
+        *_meta_lines(
+            "Home / Session Config / Custom Dataset / Edit Ignored Columns",
+            "Toggle columns to exclude from feature auditing (e.g. sibling labels/IDs).",
+        ),
+        *(
+            _section(
+                "Columns",
+                [
+                    f"[{index}] {'[IGNORED]' if col in ignored_set else '[KEEP]   '} {col}"
+                    for index, col in enumerate(selectable, start=1)
+                ]
+                or ["none"],
+            )
+        ),
+        *(_section("Actions", _menu_lines([("D", "Done")]))),
+    ]
+    return _block("Edit Ignored Columns", lines)
 
 
 def render_benign_value_selection_menu(values: list[str], current_value: str | None) -> str:

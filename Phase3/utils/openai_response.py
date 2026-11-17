@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+import threading
+from typing import Any, Callable
 
 
 def load_local_dotenv(start_path: str | Path | None = None) -> Path | None:
@@ -28,17 +29,20 @@ _LOADED_DOTENV_PATH = load_local_dotenv()
 
 
 _RESPONSES_MODELS_WITHOUT_TEMPERATURE_PREFIXES = (
-    # Exclude GPT-5.5 (and later gpt-5.5-* variants) from receiving the
-    # `temperature` parameter since that model family rejects it at the
-    # transport layer. GPT-5.4 and GPT-5-mini continue to accept temperature.
+    # Exclude reasoning-default model families that reject the `temperature`
+    # parameter at the transport layer unless reasoning effort is explicitly
+    # disabled. GPT-5.4 and GPT-5-mini continue to accept temperature.
+    "gpt-5-nano",
     "gpt-5.5",
+    "gpt-5.6",
+    "gpt-6",
 )
 
 
 def build_responses_create_kwargs(
     *,
     model_name: str,
-    prompt_text: str,
+    prompt_text: str | list[dict[str, Any]],
     temperature: float | None = None,
 ) -> dict[str, Any]:
     """Build OpenAI Responses API kwargs with model-specific compatibility.
@@ -81,6 +85,56 @@ def _iter_output_text_blocks(response: Any) -> list[str]:
     return blocks
 
 
+_USAGE_LISTENERS_LOCK = threading.Lock()
+_USAGE_LISTENERS: list[Callable[[dict[str, Any]], None]] = []
+
+
+def register_usage_listener(listener: Callable[[dict[str, Any]], None]) -> None:
+    """Register a thread-safe callback notified when a response with usage is extracted."""
+    with _USAGE_LISTENERS_LOCK:
+        if listener not in _USAGE_LISTENERS:
+            _USAGE_LISTENERS.append(listener)
+
+
+def unregister_usage_listener(listener: Callable[[dict[str, Any]], None]) -> None:
+    """Unregister a previously registered usage listener."""
+    with _USAGE_LISTENERS_LOCK:
+        if listener in _USAGE_LISTENERS:
+            _USAGE_LISTENERS.remove(listener)
+
+
+def _extract_usage_record(response: Any) -> dict[str, Any] | None:
+    usage = getattr(response, "usage", None)
+    if usage is None:
+        return None
+    input_tokens = int(getattr(usage, "input_tokens", 0) or 0)
+    output_tokens = int(getattr(usage, "output_tokens", 0) or 0)
+    total_tokens = int(getattr(usage, "total_tokens", input_tokens + output_tokens) or 0)
+    details = getattr(usage, "input_tokens_details", None)
+    cached_tokens = int(getattr(details, "cached_tokens", 0) or 0) if details is not None else 0
+    model = str(getattr(response, "model", "") or "").strip() or "unknown"
+    return {
+        "model": model,
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "cached_tokens": cached_tokens,
+        "total_tokens": total_tokens,
+    }
+
+
+def _notify_usage_listeners(response: Any) -> None:
+    record = _extract_usage_record(response)
+    if record is None:
+        return
+    with _USAGE_LISTENERS_LOCK:
+        listeners = list(_USAGE_LISTENERS)
+    for listener in listeners:
+        try:
+            listener(dict(record))
+        except Exception:
+            pass
+
+
 def extract_response_text(response: Any) -> str:
     """Return text content while collapsing exact duplicate text blocks.
 
@@ -88,6 +142,7 @@ def extract_response_text(response: Any) -> str:
     from every message output with no separator. For strict text protocols, that
     can turn a duplicated assistant reply into an unparsable flat string.
     """
+    _notify_usage_listeners(response)
 
     text_blocks = _iter_output_text_blocks(response)
     if not text_blocks:

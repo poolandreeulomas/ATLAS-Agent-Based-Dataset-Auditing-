@@ -225,9 +225,11 @@ def test_run_aggregation_returns_valid_bundle_and_artifacts(tmp_path: Path):
                         "round_id": "round-001",
                         "hypothesis_id": "hyp-1",
                         "merged_findings": [
-                            "The wider dependency signal remains stronger than the narrow port-local shortcut."
+                            {
+                                "text": "The wider dependency signal remains stronger than the narrow port-local shortcut.",
+                                "evidence_ids": ["ev_0", "ev_1"],
+                            }
                         ],
-                        "evidence_refs": ["task-hyp-1-1_step_03", "task-hyp-1-2_step_03"],
                         "preserved_contradiction_ids": ["contr_0"],
                         "open_gaps": [
                             "The local port evidence remains too narrow to resolve the wider mechanism."
@@ -305,9 +307,11 @@ def test_run_aggregation_accepts_update_focus_overflow_without_failing_round(tmp
                         "round_id": "round-001",
                         "hypothesis_id": "hyp-1",
                         "merged_findings": [
-                            "The wider dependency signal remains stronger than the narrow port-local shortcut."
+                            {
+                                "text": "The wider dependency signal remains stronger than the narrow port-local shortcut.",
+                                "evidence_ids": ["ev_0", "ev_1"],
+                            }
                         ],
-                        "evidence_refs": ["task-hyp-1-1_step_03", "task-hyp-1-2_step_03"],
                         "preserved_contradiction_ids": ["contr_0"],
                         "open_gaps": [
                             "The local port evidence remains too narrow to resolve the wider mechanism."
@@ -428,9 +432,11 @@ def test_run_aggregation_fails_closed_on_invalid_handoff(tmp_path: Path):
                         "round_id": "round-001",
                         "hypothesis_id": "hyp-1",
                         "merged_findings": [
-                            "The wider dependency signal remains stronger than the narrow port-local shortcut."
+                            {
+                                "text": "The wider dependency signal remains stronger than the narrow port-local shortcut.",
+                                "evidence_ids": ["invented-evidence-id"],
+                            }
                         ],
-                        "evidence_refs": ["invented-evidence-ref"],
                         "preserved_contradiction_ids": [],
                         "open_gaps": [],
                         "update_focus": "Dependency strength versus localized port evidence.",
@@ -453,5 +459,5 @@ def test_run_aggregation_fails_closed_on_invalid_handoff(tmp_path: Path):
     assert bundle["component_run"]["handoff_committed"] is False
     assert bundle["aggregation_handoff"] == {}
     assert bundle["validation_report"]["aggregation_handoff_validation"]["ok"] is False
-    assert bundle["parsed_output"]["evidence_refs"] == [
-        "invented-evidence-ref"]
+    assert bundle["parsed_output"]["merged_findings"][0]["evidence_ids"] == [
+        "invented-evidence-id"]

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from data.dataset_config import DatasetConfig
 from investigation_analysis.substrate_loader import collect_valid_evidence_ids
 from worker.contracts import DEFAULT_MAX_RETRIES, DEFAULT_MAX_WORKER_STEPS, VALID_WORKER_STATUSES
 
@@ -25,6 +26,7 @@ _WORKER_RUNTIME_REF_FIELDS = {
 _DATASET_HANDLE_FIELDS = {
     "dataset_path",
     "semantic_substrate",
+    "dataset_config",
 }
 _LOCAL_CONTEXT_RECORD_FIELDS = {
     "context_ref",
@@ -209,6 +211,20 @@ def validate_worker_runtime_refs(
         errors.append(_error("dataset_handles.dataset_path",
                       "dataset_path must be a non-empty string."))
 
+    if "dataset_config" in dataset_handles and dataset_handles.get("dataset_config") is not None:
+        raw_cfg = dataset_handles.get("dataset_config")
+        if isinstance(raw_cfg, DatasetConfig):
+            if not _is_non_empty_string(raw_cfg.label_column):
+                errors.append(_error("dataset_handles.dataset_config.label_column",
+                              "dataset_config.label_column must be a non-empty string."))
+        elif isinstance(raw_cfg, dict):
+            if not _is_non_empty_string(raw_cfg.get("label_column")):
+                errors.append(_error("dataset_handles.dataset_config.label_column",
+                              "dataset_config.label_column must be a non-empty string."))
+        else:
+            errors.append(_error("dataset_handles.dataset_config",
+                          "dataset_config must be a DatasetConfig or dict when provided."))
+
     semantic_substrate = dataset_handles.get("semantic_substrate")
     if not isinstance(semantic_substrate, dict):
         errors.append(
@@ -341,12 +357,28 @@ def validate_worker_step_decision(
         if not actions:
             errors.append(
                 _error("actions", "Action decisions must include a non-empty 'actions' list."))
+        seen_action_signatures: set[tuple[str, str, str, str]] = set()
         for index, action in enumerate(actions):
             if not isinstance(action, dict):
                 errors.append(
                     _error(f"actions[{index}]", "Each action must be an object."))
                 continue
             _validate_action(action, f"actions[{index}]")
+            action_signature = (
+                str(action.get("action_class") or "").strip(),
+                str(action.get("context_ref") or "").strip(),
+                str(action.get("feature_name") or "").strip(),
+                str(action.get("related_feature_name") or "").strip(),
+            )
+            if action_signature in seen_action_signatures:
+                errors.append(
+                    _error(
+                        f"actions[{index}]",
+                        "Duplicate action within the same step; each action in actions[] must target a unique (action_class, context_ref, feature_name, related_feature_name).",
+                    )
+                )
+            else:
+                seen_action_signatures.add(action_signature)
 
     if decision == "finish":
         allowed_key_sets = [

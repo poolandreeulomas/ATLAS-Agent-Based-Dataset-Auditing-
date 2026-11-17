@@ -206,6 +206,8 @@ def _await_workers_and_run_aggregation(
     model_name: str,
     temperature: float,
     caller_mode: str,
+    planner_strategy: dict[str, Any] | None = None,
+    worker_tasks: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     worker_bundles: list[dict[str, Any]] = []
     worker_results: list[dict[str, Any]] = []
@@ -243,6 +245,8 @@ def _await_workers_and_run_aggregation(
         worker_result_set,
         expected_task_ids=task_ids,
         source_run_dirs=source_run_dirs,
+        planner_strategy=planner_strategy,
+        worker_tasks=worker_tasks,
         llm_callable=_llm_callable_for(llm_callables, "aggregation"),
         model_name=model_name,
         temperature=temperature,
@@ -407,6 +411,8 @@ def execute_round(
         selected_hypothesis_context,
         round_id,
         critic_guidance=_critic_snippets_for("planner"),
+        semantic_substrate=semantic_substrate,
+        overview_summary_min=dict(semantic_bundle.get("overview_summary_min", {}) or {}),
     )
     planner_bundle = run_planner(
         {
@@ -642,6 +648,8 @@ def execute_round(
                 model_name=model_name,
                 temperature=temperature,
                 caller_mode=caller_mode,
+                planner_strategy=planner_strategy,
+                worker_tasks=worker_tasks,
             )
 
         barrier_status(
@@ -786,6 +794,7 @@ def execute_round(
                 "analysis_mode": analysis_mode,
                 "global_aggregation_summary": global_aggregation_summary,
             },
+            max_retries=max(1, int(max_worker_retries or 0)),
         )
         _require_component_ok(
             "state_manager",

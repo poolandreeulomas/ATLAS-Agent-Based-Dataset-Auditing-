@@ -100,6 +100,37 @@ def test_build_responses_create_kwargs_omits_temperature_for_gpt55():
     }
 
 
+def test_build_responses_create_kwargs_omits_temperature_for_new_reasoning_models():
+    for model_name in (
+        "gpt-5-nano",
+        "gpt-5.6-luna",
+        "gpt-6-luna",
+        "gpt-6.1-terra",
+        "gpt-6.1-sol",
+        "gpt-6-astra",
+    ):
+        kwargs = build_responses_create_kwargs(
+            model_name=model_name,
+            prompt_text="hello",
+            temperature=0.0,
+        )
+        assert kwargs == {
+            "model": model_name,
+            "input": "hello",
+        }
+
+
+def test_cli_model_options_include_new_openai_models():
+    from interface.cli import OPENAI_FULL_MODEL_IDS, OPENAI_MODEL_OPTIONS
+
+    featured_ids = [model_id for _, model_id in OPENAI_MODEL_OPTIONS]
+    for expected in ("gpt-6-luna", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra", "gpt-5.4-mini"):
+        assert expected in featured_ids
+        assert expected in OPENAI_FULL_MODEL_IDS
+    for model_id in featured_ids:
+        assert model_id in OPENAI_FULL_MODEL_IDS
+
+
 def test_load_local_dotenv_loads_nearest_env_file(tmp_path, monkeypatch):
     repo_root = tmp_path / "repo"
     nested_dir = repo_root / "phase3" / "utils"

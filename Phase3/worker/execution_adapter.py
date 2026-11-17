@@ -78,7 +78,7 @@ def _build_request(
     if tool_name == "duplication_analysis":
         target_scope = "dataset"
         input_refs: dict[str, Any] = {}
-    elif tool_name == "feature_relation" and related_feature_name:
+    elif tool_name in {"feature_relation", "shortcut_analysis"} and related_feature_name:
         target_scope = "feature_pair"
         input_refs = {
             "feature_name": feature_name,
@@ -154,6 +154,7 @@ def execute_worker_action(
     capability_records: dict[str, dict[str, Any]],
     runtime_dataset: dict[str, Any],
     local_context_index: dict[str, dict[str, Any]],
+    expanded_features: list[str] | set[str] | None = None,
 ) -> dict[str, Any]:
     action_class = str(action.get("action_class") or "").strip()
     context_ref = str(action.get("context_ref") or "").strip()
@@ -185,6 +186,11 @@ def execute_worker_action(
         )
 
     allowed_features = set(local_context.get("feature_names") or [])
+    expanded_set = set(expanded_features or ())
+    effective_allowed = allowed_features | expanded_set
+    dataset_valid_features = set(runtime_dataset.get("valid_numeric_features") or [])
+    context_expanded = False
+
     if tool_name != "duplication_analysis":
         if feature_name is None:
             return _build_invalid_tool_event(
@@ -193,28 +199,34 @@ def execute_worker_action(
                 tool_name=tool_name,
                 message="feature_name is required for the selected action.",
             )
-        if allowed_features and feature_name not in allowed_features:
+        if allowed_features and feature_name not in effective_allowed:
             return _build_invalid_tool_event(
                 call_id=call_id,
                 action=action,
                 tool_name=tool_name,
                 message=f"feature_name '{feature_name}' is outside the selected local context.",
             )
+        if allowed_features and feature_name not in allowed_features:
+            context_expanded = True
+
     if related_feature_name is not None:
-        if tool_name != "feature_relation":
+        if tool_name not in {"feature_relation", "shortcut_analysis"}:
             return _build_invalid_tool_event(
                 call_id=call_id,
                 action=action,
                 tool_name=tool_name,
-                message="related_feature_name is only supported for relation_verification actions.",
+                message="related_feature_name is only supported for relation_verification or shortcut_verification actions.",
             )
-        if allowed_features and related_feature_name not in allowed_features:
+        pairwise_allowed = effective_allowed | dataset_valid_features
+        if allowed_features and related_feature_name not in pairwise_allowed:
             return _build_invalid_tool_event(
                 call_id=call_id,
                 action=action,
                 tool_name=tool_name,
                 message=f"related_feature_name '{related_feature_name}' is outside the selected local context.",
             )
+        if allowed_features and related_feature_name not in allowed_features:
+            context_expanded = True
 
     request = _build_request(
         call_id=call_id,
@@ -264,5 +276,6 @@ def execute_worker_action(
         "cache_events": cache_events,
         "artifact_paths": dict(tool_bundle.get("artifact_paths", {})),
         "tool_metrics": tool_metrics,
+        "context_expanded": context_expanded,
         "error_message": str(raw_tool_output.get("error_message") or fallback_error_message),
     }

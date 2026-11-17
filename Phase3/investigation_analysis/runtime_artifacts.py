@@ -11,7 +11,7 @@ from utils.run_logging import load_json, write_json
 
 
 DEFAULT_INVESTIGATION_ANALYSIS_DIR = Path(__file__).resolve().parent.parent / "logs" / "investigation_analysis_runs"
-_RUN_INDEX_PATTERN = re.compile(r"^investigation_analysis_run_(?P<index>\d{3})_")
+_RUN_INDEX_PATTERN = re.compile(r"^investigation_analysis_run_(?P<index>\d+)_")
 
 
 def _format_batch_tag(batch_id: str | None) -> str:

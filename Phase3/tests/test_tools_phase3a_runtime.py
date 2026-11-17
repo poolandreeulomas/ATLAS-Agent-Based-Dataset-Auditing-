@@ -57,6 +57,7 @@ def test_capability_inventory_exposes_phase3a_contract_metadata():
         "dependency_concentration_analysis",
         "duplication_analysis",
         "wasserstein",
+        "correlation",
     }
     assert get_tool_capability_record(
         "feature_relation") == records["feature_relation"]

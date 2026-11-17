@@ -100,10 +100,14 @@ def dependency_concentration_analysis(
         feature_name = validate_feature_name(
             feature_name, resolved_valid_features)
 
-        metrics = _compute_dependency_metrics(
+        metrics = get_or_cache(
             df,
-            feature_name=feature_name,
-            valid_features=resolved_valid_features,
+            f"dependency_concentration_analysis::{feature_name}",
+            lambda: _compute_dependency_metrics(
+                df,
+                feature_name=feature_name,
+                valid_features=resolved_valid_features,
+            ),
         )
 
         top_partner_share = float(metrics.get("top_partner_share", 0.0))

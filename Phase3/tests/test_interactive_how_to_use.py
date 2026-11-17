@@ -41,7 +41,8 @@ from interface.how_to_use import (
 from interface.welcome import render_usage_screen, strip_ansi
 from tools.registry import get_tool_capability_records, get_tool_registry
 
-PHASE3_DIR = Path(__file__).resolve().parent.parent / "nids-smell-audit" / "Phase3"
+_current_dir = Path(__file__).resolve().parent.parent
+PHASE3_DIR = _current_dir if (_current_dir / "tools").is_dir() else _current_dir / "nids-smell-audit" / "Phase3"
 
 
 # ===========================================================================
@@ -195,13 +196,13 @@ def test_components_catalogue_completeness_and_grounded_references():
 
 
 def test_tool_catalogue_matches_active_tool_registry():
-    """Verify all 9 registered tools are documented and capability roles match exactly."""
+    """Verify all 10 registered tools are documented and capability roles match exactly."""
     registry = get_tool_registry()
     capability_records = get_tool_capability_records()
 
-    assert len(TOOLS_CATALOGUE) == 9
-    assert len(registry) == 9
-    assert len(capability_records) == 9
+    assert len(TOOLS_CATALOGUE) == 10
+    assert len(registry) == 10
+    assert len(capability_records) == 10
 
     tool_names_catalogue = {t["tool_name"] for t in TOOLS_CATALOGUE}
     tool_names_registry = set(registry.keys())

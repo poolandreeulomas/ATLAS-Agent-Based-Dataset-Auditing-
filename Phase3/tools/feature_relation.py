@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from data.dataset_config import DatasetConfig
@@ -86,9 +87,35 @@ def feature_relation(
             )
 
         corr_value = float(corr_value)
+        s1 = pd.to_numeric(df[feature_name], errors="coerce")
+        s2 = pd.to_numeric(df[partner], errors="coerce")
+        valid_mask = s1.notna() & s2.notna() & np.isfinite(s1) & np.isfinite(s2)
+        row_equal_ratio: float | None = None
+        row_identical: bool | None = None
+        max_abs_diff: float | None = None
+        if bool(valid_mask.any()):
+            v1 = s1.loc[valid_mask].to_numpy(dtype=float)
+            v2 = s2.loc[valid_mask].to_numpy(dtype=float)
+            eq_mask = np.isclose(v1, v2, rtol=1e-9, atol=1e-12)
+            row_equal_ratio = float(np.mean(eq_mask))
+            row_identical = bool(np.all(eq_mask))
+            max_abs_diff = float(np.max(np.abs(v1 - v2)))
+
         signals: list[str] = []
         if abs(corr_value) >= 0.95:
             signals.append("high_redundancy")
+        if row_identical is True:
+            signals.append("row_identical_pair")
+        elif abs(corr_value) >= 0.999 and row_identical is False:
+            signals.append("exact_linear_non_identical")
+
+        metrics: dict[str, Any] = {"correlation": corr_value}
+        if row_equal_ratio is not None:
+            metrics["row_equal_ratio"] = row_equal_ratio
+        if row_identical is not None:
+            metrics["row_identical"] = row_identical
+        if max_abs_diff is not None:
+            metrics["max_abs_diff"] = max_abs_diff
 
         pair_name = "|".join(sorted([feature_name, partner]))
         return build_success_result(
@@ -96,7 +123,7 @@ def feature_relation(
             feature_name=pair_name,
             value=corr_value,
             signals=signals,
-            metrics={"correlation": corr_value},
+            metrics=metrics,
             support=build_support(df, cfg.label_column),
             step=step,
             meta={

@@ -20,8 +20,10 @@ _AGGREGATION_HANDOFF_FIELDS = {
     "round_id",
     "hypothesis_id",
     "merged_findings",
+    "merged_finding_records",
     "evidence_refs",
     "preserved_contradictions",
+    "preserved_contradiction_ids",
     "open_gaps",
     "update_focus",
 }

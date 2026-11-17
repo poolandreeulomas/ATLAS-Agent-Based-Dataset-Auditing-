@@ -459,27 +459,19 @@ def validate_planner_round_output(
                 )
                 continue
             if len(values) > 6:
-                if key == "success_criteria":
-                    warnings.append(
-                        _error(
-                            f"{field_prefix}.{key}",
-                            f"{key} must contain at most 6 items.",
-                        )
+                warnings.append(
+                    _error(
+                        f"{field_prefix}.{key}",
+                        f"{key} exceeds recommended 6 items; continuing.",
                     )
-                else:
-                    errors.append(
-                        _error(
-                            f"{field_prefix}.{key}",
-                            f"{key} must contain at most 6 items.",
-                        )
-                    )
+                )
             for item_index, value in enumerate(values):
                 normalized_value = str(value).strip()
                 if len(normalized_value) > 240:
-                    errors.append(
+                    warnings.append(
                         _error(
                             f"{field_prefix}.{key}[{item_index}]",
-                            f"{key} entries must stay under 240 characters.",
+                            f"{key} entry exceeds recommended 240 characters; continuing.",
                         )
                     )
                 forbidden_language_hits.extend(

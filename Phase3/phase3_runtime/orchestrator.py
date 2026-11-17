@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
+import inspect
 from pathlib import Path
 from time import perf_counter
 import threading
@@ -38,6 +39,7 @@ from phase3_runtime.runtime_artifacts import (
 from semantic_extraction.runner import run_semantic_extraction
 from state.schema import CanonicalBatchState
 from state.store import init_canonical_batch_state
+from utils.openai_response import register_usage_listener, unregister_usage_listener
 from utils.run_logging import load_json
 from utils.run_logging import write_json
 
@@ -49,6 +51,18 @@ VALID_EXECUTION_MODES = {
     "cognitive_only",
     "cognitive_workers",
 }
+
+
+def _accepts_kwarg(fn: Callable[..., Any], kwarg_name: str) -> bool:
+    """Return True if *fn* accepts *kwarg_name* explicitly or via **kwargs."""
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    for param in sig.parameters.values():
+        if param.kind == inspect.Parameter.VAR_KEYWORD or param.name == kwarg_name:
+            return True
+    return False
 
 
 def _artifact_path(bundle: dict[str, Any], key: str = "component_run_path") -> str:
@@ -81,6 +95,58 @@ def _llm_callable_for(
     if callable(candidate):
         return candidate
     return None
+
+
+class _UsageCollector:
+    """Thread-safe accumulator for OpenAI Responses API token usage during one batch."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._total_calls = 0
+        self._input_tokens = 0
+        self._output_tokens = 0
+        self._cached_tokens = 0
+        self._total_tokens = 0
+        self._by_model: dict[str, dict[str, int]] = {}
+
+    def record(self, event: dict[str, Any]) -> None:
+        model = str(event.get("model") or "unknown")
+        inp = int(event.get("input_tokens") or 0)
+        out = int(event.get("output_tokens") or 0)
+        cached = int(event.get("cached_tokens") or 0)
+        tot = int(event.get("total_tokens") or (inp + out))
+        with self._lock:
+            self._total_calls += 1
+            self._input_tokens += inp
+            self._output_tokens += out
+            self._cached_tokens += cached
+            self._total_tokens += tot
+            bucket = self._by_model.setdefault(
+                model,
+                {
+                    "calls": 0,
+                    "input_tokens": 0,
+                    "output_tokens": 0,
+                    "cached_tokens": 0,
+                    "total_tokens": 0,
+                },
+            )
+            bucket["calls"] += 1
+            bucket["input_tokens"] += inp
+            bucket["output_tokens"] += out
+            bucket["cached_tokens"] += cached
+            bucket["total_tokens"] += tot
+
+    def summary(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "total_calls": self._total_calls,
+                "input_tokens": self._input_tokens,
+                "output_tokens": self._output_tokens,
+                "cached_tokens": self._cached_tokens,
+                "total_tokens": self._total_tokens,
+                "by_model": {k: dict(v) for k, v in self._by_model.items()},
+            }
 
 
 class _RuntimeTraceRecorder:
@@ -200,7 +266,9 @@ def run_phase3a_batch(
         event_stream_path=artifact_paths["event_stream_path"],
         terminal_log_path=artifact_paths["terminal_log_path"],
     )
+    usage_collector = _UsageCollector()
     register_listener(trace_recorder.handle_instrumentation_event)
+    register_usage_listener(usage_collector.record)
     created_at = datetime.now(UTC).isoformat()
     batch_start_time = perf_counter()
     phase_start("batch", batch_id=normalized_batch_id)
@@ -299,10 +367,10 @@ def run_phase3a_batch(
 
     try:
         current_component = "semantic_extraction"
-        try:
+        if _accepts_kwarg(build_initial_semantic_inputs, "dataset_config"):
             semantic_inputs = build_initial_semantic_inputs(
                 normalized_dataset_path, normalized_batch_id, dataset_config=dataset_cfg)
-        except TypeError:
+        else:
             semantic_inputs = build_initial_semantic_inputs(
                 normalized_dataset_path, normalized_batch_id)
         semantic_bundle = run_semantic_extraction(
@@ -324,10 +392,10 @@ def run_phase3a_batch(
         )
 
         current_component = "investigation_analysis"
-        try:
+        if _accepts_kwarg(build_initial_analysis_context, "dataset_config"):
             analysis_context_min = build_initial_analysis_context(
                 normalized_dataset_path, dataset_config=dataset_cfg)
-        except TypeError:
+        else:
             analysis_context_min = build_initial_analysis_context(
                 normalized_dataset_path)
         initial_hypothesis_bundle = run_investigation_analysis(
@@ -376,86 +444,34 @@ def run_phase3a_batch(
             is_final_round = round_index == effective_max_rounds
 
             current_component = round_id
-            try:
-                round_result = execute_round(
-                    batch_id=normalized_batch_id,
-                    round_id=round_id,
-                    round_index=round_index,
-                    dataset_path=normalized_dataset_path,
-                    dataset_config=dataset_cfg,
-                    semantic_bundle=semantic_bundle,
-                    initial_hypothesis_bundle=initial_hypothesis_bundle,
-                    analysis_context_min=analysis_context_min,
-                    canonical_batch_state=current_state,
-                    model_name=model_name,
-                    temperature=temperature,
-                    selection_budget=selection_budget,
-                    max_worker_steps=max_worker_steps,
-                    max_worker_retries=max_worker_retries,
-                    max_tasks_per_hypothesis=max_tasks_per_hypothesis,
-                    max_concurrent_workers=max_concurrent_workers,
-                    max_concurrent_hypotheses=max_concurrent_hypotheses,
-                    stop_after_phase=stop_after_phase,
-                    enable_critic=critic_enabled,
-                    is_final_round=is_final_round,
-                    llm_callables=llm_callables,
-                    caller_mode=caller_mode,
-                    analysis_mode=analysis_mode,
-                    previous_round_manifest=previous_round_manifest,
-                )
-            except TypeError:
-                round_result = execute_round(
-                    batch_id=normalized_batch_id,
-                    round_id=round_id,
-                    round_index=round_index,
-                    dataset_path=normalized_dataset_path,
-                    semantic_bundle=semantic_bundle,
-                    initial_hypothesis_bundle=initial_hypothesis_bundle,
-                    analysis_context_min=analysis_context_min,
-                    canonical_batch_state=current_state,
-                    model_name=model_name,
-                    temperature=temperature,
-                    selection_budget=selection_budget,
-                    max_worker_steps=max_worker_steps,
-                    max_worker_retries=max_worker_retries,
-                    max_tasks_per_hypothesis=max_tasks_per_hypothesis,
-                    max_concurrent_workers=max_concurrent_workers,
-                    max_concurrent_hypotheses=max_concurrent_hypotheses,
-                    stop_after_phase=stop_after_phase,
-                    enable_critic=critic_enabled,
-                    is_final_round=is_final_round,
-                    llm_callables=llm_callables,
-                    caller_mode=caller_mode,
-                    analysis_mode=analysis_mode,
-                    previous_round_manifest=previous_round_manifest,
-                )
-            if False:  # bypass legacy block
-                round_result = execute_round(
-                    batch_id=normalized_batch_id,
-                    round_id=round_id,
-                    round_index=round_index,
-                    dataset_path=normalized_dataset_path,
-                    dataset_config=dataset_cfg,
-                semantic_bundle=semantic_bundle,
-                initial_hypothesis_bundle=initial_hypothesis_bundle,
-                analysis_context_min=analysis_context_min,
-                canonical_batch_state=current_state,
-                model_name=model_name,
-                temperature=temperature,
-                selection_budget=selection_budget,
-                max_worker_steps=max_worker_steps,
-                max_worker_retries=max_worker_retries,
-                max_tasks_per_hypothesis=max_tasks_per_hypothesis,
-                max_concurrent_workers=max_concurrent_workers,
-                max_concurrent_hypotheses=max_concurrent_hypotheses,
-                stop_after_phase=stop_after_phase,
-                enable_critic=critic_enabled,
-                is_final_round=is_final_round,
-                llm_callables=llm_callables,
-                caller_mode=caller_mode,
-                analysis_mode=analysis_mode,
-                previous_round_manifest=previous_round_manifest,
-            )
+            round_kwargs: dict[str, Any] = {
+                "batch_id": normalized_batch_id,
+                "round_id": round_id,
+                "round_index": round_index,
+                "dataset_path": normalized_dataset_path,
+                "semantic_bundle": semantic_bundle,
+                "initial_hypothesis_bundle": initial_hypothesis_bundle,
+                "analysis_context_min": analysis_context_min,
+                "canonical_batch_state": current_state,
+                "model_name": model_name,
+                "temperature": temperature,
+                "selection_budget": selection_budget,
+                "max_worker_steps": max_worker_steps,
+                "max_worker_retries": max_worker_retries,
+                "max_tasks_per_hypothesis": max_tasks_per_hypothesis,
+                "max_concurrent_workers": max_concurrent_workers,
+                "max_concurrent_hypotheses": max_concurrent_hypotheses,
+                "stop_after_phase": stop_after_phase,
+                "enable_critic": critic_enabled,
+                "is_final_round": is_final_round,
+                "llm_callables": llm_callables,
+                "caller_mode": caller_mode,
+                "analysis_mode": analysis_mode,
+                "previous_round_manifest": previous_round_manifest,
+            }
+            if _accepts_kwarg(execute_round, "dataset_config"):
+                round_kwargs["dataset_config"] = dataset_cfg
+            round_result = execute_round(**round_kwargs)
             round_manifest = round_result["round_manifest"]
             snapshot_path = artifact_paths["round_manifests_dir"] / \
                 f"{round_id}_snapshot.json"
@@ -578,6 +594,7 @@ def run_phase3a_batch(
             "failed_component_count": len(failed_components),
             "warning_count": len(warnings),
             "error_count": len(errors),
+            "api_usage": usage_collector.summary(),
             "schema_version": SCHEMA_VERSION,
         }
         component_run = {
@@ -792,6 +809,15 @@ def run_phase3a_batch(
             final_status=final_status,
             terminal_reason=terminal_reason,
         )
+        final_api_usage = usage_collector.summary()
+        runtime_metrics["api_usage"] = final_api_usage
+        runtime_summary["api_usage"] = final_api_usage
+        metrics_file = Path(persisted_paths["runtime_metrics_path"])
+        if metrics_file.is_file():
+            write_json(metrics_file, runtime_metrics)
+        summary_file = Path(persisted_paths["runtime_summary_path"])
+        if summary_file.is_file():
+            write_json(summary_file, runtime_summary)
         phase_message("batch", "COMPLETE", batch_id=normalized_batch_id)
         phase_end("batch", elapsed_s=perf_counter() -
                   batch_start_time, batch_id=normalized_batch_id)
@@ -853,6 +879,7 @@ def run_phase3a_batch(
             "failed_component_count": len(failed_components),
             "warning_count": len(warnings),
             "error_count": len(errors),
+            "api_usage": usage_collector.summary(),
             "schema_version": SCHEMA_VERSION,
         }
         component_run = {
@@ -954,4 +981,5 @@ def run_phase3a_batch(
             "replay_metadata": replay_metadata,
         }
     finally:
+        unregister_usage_listener(usage_collector.record)
         unregister_listener(trace_recorder.handle_instrumentation_event)

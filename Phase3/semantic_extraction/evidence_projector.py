@@ -70,7 +70,7 @@ def project_overview_evidence(overview_summary_min: dict[str, Any] | None) -> di
         for feature_name in record["feature_names"]
     )
 
-    return {
+    result = {
         "batch_id": str(raw.get("batch_id") or "").strip(),
         "evidence_records": normalized_records,
         "evidence_count": len(normalized_records),
@@ -79,6 +79,12 @@ def project_overview_evidence(overview_summary_min: dict[str, Any] | None) -> di
         "global_observation_refs": _normalize_string_list(raw.get("global_observation_refs")),
         "feature_frequency": dict(sorted(feature_frequency.items())),
     }
+    rep_features = _normalize_string_list(raw.get("representative_features"))
+    if rep_features:
+        result["representative_features"] = rep_features
+    if isinstance(raw.get("partition_class_summary"), dict) and raw.get("partition_class_summary"):
+        result["partition_class_summary"] = dict(raw["partition_class_summary"])
+    return result
 
 
 def collect_valid_evidence_ids(projected_evidence: dict[str, Any]) -> set[str]:

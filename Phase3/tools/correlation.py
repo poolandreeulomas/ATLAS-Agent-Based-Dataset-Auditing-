@@ -9,12 +9,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import math
 import pandas as pd
 from pandas.api.types import is_numeric_dtype
 
-from data.dataset_config import DatasetConfig, get_default_dataset_config
-from data.loader import load_dataset
+from data.dataset_config import DatasetConfig
 from data.validation import (
     build_attack_mask,
     DatasetValidationError,
@@ -23,33 +21,68 @@ from data.validation import (
     MissingLabelColumnError,
     validate_feature_name,
 )
-from state.schema import EvidenceBlock
+from tools.common import (
+    build_error_result,
+    build_success_result,
+    build_support,
+    get_or_cache,
+    resolve_tool_inputs,
+)
 
 
-def _error_result(
+def _compute_label_correlation_stats(
+    df: pd.DataFrame,
+    *,
     feature_name: str,
-    error_code: str,
-    error_message: str,
-    meta: dict[str, Any] | None = None,
-    step: Any | None = None,
+    label_column: str,
+    normal_labels: list[str],
+    attack_labels: list[str],
+    attack_label_mode: str,
 ) -> dict[str, Any]:
-    evidence = EvidenceBlock(
-        feature=feature_name,
-        signals=[],
-        metrics={},
-        support=meta or {},
-        provenance={"source": "tool", "tool": "correlation", "step": step},
-        status="active",
-    ).to_dict()
+    if not is_numeric_dtype(df[feature_name]):
+        raise DatasetValidationError(
+            f"Feature '{feature_name}' is not numeric (dtype={df[feature_name].dtype})."
+        )
+
+    attack_mask = build_attack_mask(
+        label_series=df[label_column],
+        normal_labels=normal_labels,
+        attack_labels=attack_labels,
+        attack_label_mode=attack_label_mode,
+    )
+    binary_label = pd.Series(attack_mask.astype(int), index=df.index)
+    pair = pd.concat([df[feature_name], binary_label], axis=1).dropna()
+    pair.columns = [feature_name, "_binary_label"]
+
+    if pair.empty:
+        raise DatasetValidationError(
+            f"No valid rows remain after dropping missing values for '{feature_name}'."
+        )
+
+    feature_series = pair[feature_name]
+    label_series = pair["_binary_label"]
+    value = feature_series.corr(label_series)
+    if pd.isna(value):
+        raise DatasetValidationError(
+            f"Correlation is undefined for '{feature_name}' due to zero variance."
+        )
+
+    n_valid_rows = int(len(pair))
+    n_attack = int(label_series.sum())
+    n_normal = int(n_valid_rows - n_attack)
+
     return {
-        "ok": False,
-        "tool": "correlation",
-        "feature_name": feature_name,
-        "value": None,
-        "error_code": error_code,
-        "error_message": error_message,
-        "meta": meta or {},
-        "evidence": evidence,
+        "correlation": float(value),
+        "feature_variance": float(feature_series.var()),
+        "label_variance": float(label_series.var()),
+        "n_unique_feature_values": int(feature_series.nunique(dropna=True)),
+        "feature_std": float(feature_series.std(ddof=0)),
+        "label_std": float(label_series.std(ddof=0)),
+        "attack_rate": float(label_series.mean()),
+        "n_rows_total": int(len(df)),
+        "n_valid_rows": n_valid_rows,
+        "n_attack": n_attack,
+        "n_normal": n_normal,
     }
 
 
@@ -61,143 +94,105 @@ def correlation(
     valid_numeric_features: list[str] | None = None,
     step: Any | None = None,
 ) -> dict[str, Any]:
-    """Compute correlation(feature, binary_label).
-
-    Returns a machine-readable dict with a stable schema.
-    """
-    cfg = config or get_default_dataset_config()
-
+    """Compute Pearson correlation(feature, binary_label) with calibrated signals."""
     try:
-        if dataset_frame is None or valid_numeric_features is None:
-            df, resolved_valid_numeric_features = load_dataset(
-                dataset_path, cfg)
-        else:
-            df = dataset_frame
-            resolved_valid_numeric_features = list(valid_numeric_features)
-
-        feature_name = validate_feature_name(
-            feature_name, resolved_valid_numeric_features)
-
-        if not is_numeric_dtype(df[feature_name]):
-            return _error_result(
-                feature_name,
-                "UNSUPPORTED_FEATURE_TYPE",
-                f"Feature '{feature_name}' is not numeric.",
-                meta={"dtype": str(df[feature_name].dtype)},
-                step=step,
-            )
-
-        attack_mask = build_attack_mask(
-            label_series=df[cfg.label_column],
-            normal_labels=cfg.normal_labels,
-            attack_labels=cfg.attack_labels,
-            attack_label_mode=cfg.attack_label_mode,
+        cfg, df, resolved_valid_features = resolve_tool_inputs(
+            dataset_path, config, dataset_frame, valid_numeric_features
         )
-        binary_label = pd.Series(attack_mask.astype(int), index=df.index)
-        pair = pd.concat([df[feature_name], binary_label], axis=1).dropna()
-        pair.columns = [feature_name, "_binary_label"]
+        feature_name = validate_feature_name(feature_name, resolved_valid_features)
 
-        if pair.empty:
-            return _error_result(
-                feature_name,
-                "INSUFFICIENT_DATA",
-                "No valid rows remain after dropping missing values.",
-                meta={
-                    "n_rows": int(len(df)),
-                    "n_valid_rows": 0,
-                },
-                step=step,
-            )
+        stats = get_or_cache(
+            df,
+            f"correlation::{feature_name}",
+            lambda: _compute_label_correlation_stats(
+                df,
+                feature_name=feature_name,
+                label_column=cfg.label_column,
+                normal_labels=cfg.normal_labels,
+                attack_labels=cfg.attack_labels,
+                attack_label_mode=cfg.attack_label_mode,
+            ),
+        )
 
-        feature_series = pair[feature_name]
-        label_series = pair["_binary_label"]
-        value = pair[feature_name].corr(pair["_binary_label"])
-        if pd.isna(value):
-            return _error_result(
-                feature_name,
-                "INSUFFICIENT_VARIANCE",
-                "Correlation is undefined due to zero variance in feature or label.",
-                meta={
-                    "n_rows": int(len(df)),
-                    "n_valid_rows": int(len(pair)),
-                    "feature_variance": float(feature_series.var()),
-                    "label_variance": float(label_series.var()),
-                    "n_unique_feature_values": int(feature_series.nunique(dropna=True)),
-                    "feature_nunique": int(feature_series.nunique(dropna=True)),
-                    "label_nunique": int(label_series.nunique(dropna=True)),
-                    "feature_std": float(feature_series.std(ddof=0)),
-                    "label_std": float(label_series.std(ddof=0)),
-                    "attack_rate": float(label_series.mean()),
-                },
-                step=step,
-            )
-
-        # Build EvidenceBlock
-        n_rows_total = int(len(df))
-        n_valid_rows = int(len(pair))
-        n_attack = int(label_series.sum())
-        n_normal = int(n_valid_rows - n_attack)
+        corr_value = float(stats["correlation"])
+        abs_corr = abs(corr_value)
+        signals = ["pearson_correlation"]
+        if abs_corr >= 0.70:
+            signals.append("high_linear_label_correlation")
+        elif abs_corr >= 0.40:
+            signals.append("moderate_label_correlation")
+        elif abs_corr < 0.10:
+            signals.append("uncorrelated_with_label")
 
         metrics = {
-            "correlation": float(value),
-            "feature_variance": float(feature_series.var()),
-            "label_variance": float(label_series.var()),
-            "n_unique_feature_values": int(feature_series.nunique(dropna=True)),
-            "feature_std": float(feature_series.std(ddof=0)),
-            "label_std": float(label_series.std(ddof=0)),
-            "attack_rate": float(label_series.mean()),
+            "correlation": corr_value,
+            "feature_variance": stats["feature_variance"],
+            "label_variance": stats["label_variance"],
+            "n_unique_feature_values": stats["n_unique_feature_values"],
+            "feature_std": stats["feature_std"],
+            "label_std": stats["label_std"],
+            "attack_rate": stats["attack_rate"],
         }
 
-        # Sanitize NaN floats to None for JSON portability
-        for k, v in list(metrics.items()):
-            try:
-                if isinstance(v, float) and math.isnan(v):
-                    metrics[k] = None
-            except Exception:
-                continue
+        support = build_support(df, cfg.label_column)
+        support["n_valid_rows"] = stats["n_valid_rows"]
+        support["per_class"] = {"normal": stats["n_normal"], "attack": stats["n_attack"]}
 
-        support = {
-            "total_samples": n_rows_total,
-            "n_valid_rows": n_valid_rows,
-            "per_class": {"normal": n_normal, "attack": n_attack},
-        }
-
-        provenance = {"source": "tool", "tool": "correlation", "step": step}
-
-        evidence = EvidenceBlock(
-            feature=feature_name,
-            signals=["pearson_correlation"],
+        return build_success_result(
+            tool_name="correlation",
+            feature_name=feature_name,
+            value=corr_value,
+            signals=signals,
             metrics=metrics,
             support=support,
-            provenance=provenance,
-            status="active",
-        ).to_dict()
-
-        return {
-            "ok": True,
-            "tool": "correlation",
-            "feature_name": feature_name,
-            "value": float(value),
-            "error_code": None,
-            "error_message": None,
-            "meta": {
+            step=step,
+            meta={
                 "dataset_path": str(dataset_path),
                 "label_column": cfg.label_column,
-                "n_rows": n_rows_total,
-                "n_valid_rows": n_valid_rows,
+                "n_rows": stats["n_rows_total"],
+                "n_valid_rows": stats["n_valid_rows"],
                 "normal_labels": list(cfg.normal_labels),
                 "attack_labels": list(cfg.attack_labels),
                 "attack_label_mode": cfg.attack_label_mode,
             },
-            "evidence": evidence,
-        }
+        )
     except InvalidFeatureNameError as exc:
-        return _error_result(feature_name, "INVALID_FEATURE", str(exc))
+        return build_error_result(
+            tool_name="correlation",
+            feature_name=feature_name,
+            error_code="INVALID_FEATURE",
+            error_message=str(exc),
+            step=step,
+        )
     except InvalidDatasetConfigError as exc:
-        return _error_result(feature_name, "INVALID_CONFIG", str(exc))
+        return build_error_result(
+            tool_name="correlation",
+            feature_name=feature_name,
+            error_code="INVALID_CONFIG",
+            error_message=str(exc),
+            step=step,
+        )
     except MissingLabelColumnError as exc:
-        return _error_result(feature_name, "MISSING_LABEL_COLUMN", str(exc))
+        return build_error_result(
+            tool_name="correlation",
+            feature_name=feature_name,
+            error_code="MISSING_LABEL_COLUMN",
+            error_message=str(exc),
+            step=step,
+        )
     except DatasetValidationError as exc:
-        return _error_result(feature_name, "DATASET_VALIDATION_ERROR", str(exc))
+        return build_error_result(
+            tool_name="correlation",
+            feature_name=feature_name,
+            error_code="DATASET_VALIDATION_ERROR",
+            error_message=str(exc),
+            step=step,
+        )
     except Exception as exc:  # noqa: BLE001
-        return _error_result(feature_name, "RUNTIME_ERROR", str(exc))
+        return build_error_result(
+            tool_name="correlation",
+            feature_name=feature_name,
+            error_code="RUNTIME_ERROR",
+            error_message=str(exc),
+            step=step,
+        )

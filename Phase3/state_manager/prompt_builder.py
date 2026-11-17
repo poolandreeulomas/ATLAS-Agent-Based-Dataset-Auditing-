@@ -52,48 +52,16 @@ def build_state_manager_prompt(
     round_id: str,
     hypothesis_id: str,
     state_manager_context: dict[str, Any],
+    repair_note: str | None = None,
+    prior_response: str | None = None,
 ) -> str:
     sections = [
         "GLOBAL_MISSION:",
         "Preserve one evidence-grounded canonical batch state for the active batch.",
         "The grounded structural substrate is stable. Only the targeted interpretive hypothesis may change here.",
         "",
-        "=== CRITICAL OUTPUT COMPLIANCE REQUIREMENT ===",
-        "",
-        "THE OUTPUT CONTRACT IS THE HIGHEST PRIORITY REQUIREMENT IN THIS PROMPT.",
-        "",
-        "BEFORE RETURNING ANY RESPONSE:",
-        "",
-        "1. VERIFY THAT THE RESPONSE EXACTLY MATCHES THE REQUIRED OUTPUT SCHEMA.",
-        "2. VERIFY THAT NO REQUIRED FIELD IS MISSING.",
-        "3. VERIFY THAT NO EXTRA FIELD IS PRESENT.",
-        "4. VERIFY THAT ALL ENUM VALUES ARE VALID.",
-        "5. VERIFY THAT ALL REQUIRED LISTS ARE PRESENT AND CORRECTLY TYPED.",
-        "6. IF ANY PART OF THE RESPONSE WOULD VIOLATE THE OUTPUT CONTRACT, REVISE THE RESPONSE BEFORE RETURNING IT.",
-        "",
-        "OUTPUT CONTRACT COMPLIANCE TAKES PRIORITY OVER REASONING COMPLETENESS.",
-        "",
-        "DO NOT RETURN AN APPROXIMATE RESPONSE.",
-        "DO NOT RETURN A PARTIALLY VALID RESPONSE.",
-        "DO NOT RETURN ADDITIONAL EXPLANATIONS.",
-        "DO NOT RETURN MARKDOWN.",
-        "DO NOT RETURN CODE FENCES.",
-        "",
-        "DO NOT INFER PERMITTED OUTPUTS.",
-        "DO NOT GENERALIZE THE SCHEMA.",
-        "ONLY EMIT FIELDS AND VALUES EXPLICITLY ALLOWED.",
-        "",
-        "FINAL CHECK:",
-        "",
-        "IMMEDIATELY BEFORE PRODUCING THE RESPONSE,",
-        "PERFORM A SELF-CHECK AGAINST THE OUTPUT RULES.",
-        "",
-        "IF THE RESPONSE DOES NOT SATISFY EVERY OUTPUT RULE,",
-        "REWRITE IT BEFORE RETURNING IT.",
-        "",
-        "OUTPUT VALIDITY IS MORE IMPORTANT THAN ANALYSIS QUALITY.",
-        "",
-        "RETURN ONLY A FULLY VALID OUTPUT OBJECT.",
+        "=== OUTPUT COMPLIANCE ===",
+        "Return exactly one valid JSON object matching the schema below (no markdown, no code fences, no extra fields).",
         "",
         "THE VALIDATOR IS AUTHORITATIVE.",
         "",
@@ -219,5 +187,36 @@ def build_state_manager_prompt(
         f"Use only these status values: {sorted(VALID_HYPOTHESIS_STATUSES)}.",
         "Do not mention planning, worker execution, routing, critic supervision, or canonical-state commit mechanics in the content fields.",
     ]
+
+    if repair_note:
+        sections.extend([
+            "",
+            "REPAIR_NOTE:",
+            repair_note,
+        ])
+        valid_evidence_refs = [
+            str(ref)
+            for ref in (state_manager_context.get("known_evidence_refs") or [])
+            if str(ref or "").strip()
+        ]
+        if valid_evidence_refs:
+            sections.extend([
+                "",
+                "VALID_EVIDENCE_REFS:",
+                _json_block(valid_evidence_refs),
+                "Use ONLY strings listed in VALID_EVIDENCE_REFS for evidence_refs.",
+            ])
+        if prior_response:
+            bounded_prior = prior_response if len(prior_response) <= 2500 else (
+                prior_response[:2500] + "\n...[truncated]..."
+            )
+            sections.extend([
+                "",
+                "PREVIOUS_INVALID_RESPONSE:",
+                bounded_prior,
+            ])
+        sections.append(
+            "Correct the last response and return one valid JSON object matching the schema now."
+        )
 
     return "\n".join(sections).strip() + "\n"

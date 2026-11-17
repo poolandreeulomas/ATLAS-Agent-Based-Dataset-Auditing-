@@ -6,7 +6,9 @@ the smaller Phase 3A contract surface plus artifact-first observability.
 
 from __future__ import annotations
 
+from copy import deepcopy
 from datetime import UTC, datetime
+import json
 from pathlib import Path
 from time import perf_counter
 from typing import Any
@@ -14,7 +16,7 @@ from typing import Any
 import pandas as pd
 
 from data.dataset_config import DatasetConfig, get_default_dataset_config
-from tools.common import collect_cache_events_since, resolve_tool_inputs, snapshot_cache_events
+from tools.common import collect_cache_events_since, get_or_cache, resolve_tool_inputs, snapshot_cache_events
 from tools.contracts import SCHEMA_VERSION, build_request_failure_result, normalize_legacy_tool_result
 from tools.registry import get_tool_capability_records, run_tool
 from tools.runtime_artifacts import build_tool_evidence_refs, build_tool_run_artifact_paths, save_tool_run_artifacts
@@ -93,15 +95,25 @@ def execute_tool_call(
             normalized_inputs["label_column"] = cfg.label_column
 
             cache_cursor = snapshot_cache_events(resolved_df)
-            raw_tool_output = run_tool(
-                tool_name=tool_name,
-                feature_name=input_refs.get("feature_name"),
-                dataset_path=dataset_path,
-                config=cfg,
-                dataset_frame=resolved_df,
-                valid_numeric_features=resolved_valid_features,
-                related_feature_name=input_refs.get("related_feature_name"),
-            )
+            exec_constraints = tool_call_request.get("execution_constraints") or {}
+            cache_policy = str(exec_constraints.get("cache_policy", "reuse")).lower()
+
+            def _invoke_tool() -> dict[str, Any]:
+                return run_tool(
+                    tool_name=tool_name,
+                    feature_name=input_refs.get("feature_name"),
+                    dataset_path=dataset_path,
+                    config=cfg,
+                    dataset_frame=resolved_df,
+                    valid_numeric_features=resolved_valid_features,
+                    related_feature_name=input_refs.get("related_feature_name"),
+                )
+
+            if cache_policy == "reuse":
+                exec_cache_key = f"exec::{tool_name}::{json.dumps(input_refs, sort_keys=True)}"
+                raw_tool_output = deepcopy(get_or_cache(resolved_df, exec_cache_key, _invoke_tool))
+            else:
+                raw_tool_output = _invoke_tool()
             cache_events = collect_cache_events_since(resolved_df, cache_cursor)
             cache_record = {
                 "status": "tracked",

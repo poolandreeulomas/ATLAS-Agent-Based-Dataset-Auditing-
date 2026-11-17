@@ -17,7 +17,7 @@ from planner.context_resolver import build_planner_round_context, collect_relate
 from router.context_reducer import build_router_context_min
 from critic.runtime_artifacts import load_critic_bundle
 from semantic_extraction.input_builder import build_overview_summary_min, build_partition_context
-from data.dataset_config import DatasetConfig
+from data.dataset_config import DatasetConfig, serialize_dataset_config
 from state.schema import CanonicalBatchState
 
 
@@ -323,19 +323,105 @@ def overlay_hypothesis_current_status(
     return payload
 
 
+def collect_substrate_ref_features(
+    semantic_substrate: dict[str, Any] | None,
+    refs: list[str] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Map substrate region/weak_signal/contradiction/tension IDs to concrete features and summaries."""
+    substrate = dict(semantic_substrate or {})
+    allowed_refs = {str(ref).strip() for ref in (refs or []) if str(ref).strip()}
+    region_index: dict[str, dict[str, Any]] = {}
+    ref_map: dict[str, dict[str, Any]] = {}
+
+    def _index_evidence_refs(item_refs: Any, entry: dict[str, Any]) -> None:
+        for eref in _string_list(item_refs):
+            if allowed_refs and eref not in allowed_refs:
+                continue
+            existing = ref_map.get(eref)
+            if existing is None:
+                ref_map[eref] = {
+                    "kind": entry["kind"],
+                    "features": list(entry["features"]),
+                    "summary": entry["summary"],
+                }
+            else:
+                for feat in entry["features"]:
+                    if feat not in existing["features"]:
+                        existing["features"].append(feat)
+
+    for region in list(substrate.get("compressed_regions") or []):
+        if not isinstance(region, dict):
+            continue
+        rid = _string_value(region.get("region_id"))
+        if not rid:
+            continue
+        feature_scope = region.get("feature_scope") if isinstance(region.get("feature_scope"), dict) else {}
+        entry = {
+            "kind": "region",
+            "features": _string_list(feature_scope.get("features")),
+            "summary": _string_value(region.get("summary")),
+        }
+        region_index[rid] = entry
+        if not allowed_refs or rid in allowed_refs:
+            ref_map[rid] = entry
+        _index_evidence_refs(region.get("evidence_refs"), entry)
+
+    for ws in list(substrate.get("preserved_weak_signals") or []):
+        if not isinstance(ws, dict):
+            continue
+        wid = _string_value(ws.get("weak_signal_id"))
+        if not wid:
+            continue
+        feature_scope = ws.get("feature_scope") if isinstance(ws.get("feature_scope"), dict) else {}
+        entry = {
+            "kind": "weak_signal",
+            "features": _string_list(feature_scope.get("features")),
+            "summary": _string_value(ws.get("descriptor")),
+        }
+        region_index[wid] = entry
+        if not allowed_refs or wid in allowed_refs:
+            ref_map[wid] = entry
+        _index_evidence_refs(ws.get("evidence_refs"), entry)
+
+    for collection_key, id_key, kind_name in (
+        ("contradictions", "contradiction_id", "contradiction"),
+        ("unresolved_tensions", "tension_id", "tension"),
+    ):
+        for item in list(substrate.get(collection_key) or []):
+            if not isinstance(item, dict):
+                continue
+            item_id = _string_value(item.get(id_key))
+            if not item_id or (allowed_refs and item_id not in allowed_refs):
+                continue
+            rel_regions = _string_list(item.get("related_region_ids"))
+            features: list[str] = []
+            for rid in rel_regions:
+                for feat in region_index.get(rid, {}).get("features", []):
+                    if feat not in features:
+                        features.append(feat)
+            ref_map[item_id] = {
+                "kind": kind_name,
+                "features": features,
+                "summary": _string_value(item.get("description") or item.get("summary")),
+            }
+    return ref_map
+
+
 def build_planner_context(
     selected_hypothesis_context: dict[str, Any],
     round_id: str,
     *,
     critic_guidance: list[str] | None = None,
+    semantic_substrate: dict[str, Any] | None = None,
+    overview_summary_min: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     from tools.registry import get_tool_capability_records
 
     tool_capability_records = get_tool_capability_records()
+    related_refs = collect_related_substrate_refs(selected_hypothesis_context)
     planner_round_context = build_planner_round_context(
         round_id=round_id,
-        related_substrate_refs=collect_related_substrate_refs(
-            selected_hypothesis_context),
+        related_substrate_refs=related_refs,
         tool_capability_refs=sorted(tool_capability_records.keys()),
         round_constraints=[
             "strategic_only",
@@ -346,6 +432,14 @@ def build_planner_context(
     )
     if critic_guidance is not None:
         planner_round_context["critic_guidance"] = list(critic_guidance)
+    if semantic_substrate:
+        substrate_ref_features = collect_substrate_ref_features(semantic_substrate, related_refs)
+        if substrate_ref_features:
+            planner_round_context["substrate_ref_features"] = substrate_ref_features
+    if isinstance(overview_summary_min, dict):
+        class_summary = overview_summary_min.get("partition_class_summary")
+        if isinstance(class_summary, dict) and class_summary:
+            planner_round_context["partition_class_summary"] = dict(class_summary)
     return planner_round_context
 
 
@@ -391,7 +485,7 @@ def build_router_context(
     key_check_count = len(_string_list(planner_strategy.get("key_checks")))
     max_tasks = min(max_tasks_per_hypothesis, max(1, key_check_count))
 
-    return build_router_context_min(
+    router_context = build_router_context_min(
         related_substrate_refs=related_substrate_refs,
         tool_capability_refs=_string_list(
             planner_round_context.get("tool_capability_refs")),
@@ -402,6 +496,19 @@ def build_router_context(
         },
         guardrails=guardrails,
     )
+    raw_ref_features = planner_round_context.get("substrate_ref_features")
+    if isinstance(raw_ref_features, dict) and raw_ref_features:
+        scoped_ref_features = {
+            ref: raw_ref_features[ref]
+            for ref in related_substrate_refs
+            if ref in raw_ref_features
+        }
+        if scoped_ref_features:
+            router_context["substrate_ref_features"] = scoped_ref_features
+    class_summary = planner_round_context.get("partition_class_summary")
+    if isinstance(class_summary, dict) and class_summary:
+        router_context["partition_class_summary"] = dict(class_summary)
+    return router_context
 
 
 def build_worker_runtime_refs(
@@ -409,20 +516,22 @@ def build_worker_runtime_refs(
     router_context_min: dict[str, Any],
     semantic_substrate: dict[str, Any],
     dataset_path: str | Path,
-    dataset_config: DatasetConfig | None = None,
+    dataset_config: DatasetConfig | dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     execution_budget = (
         dict(router_context_min.get("execution_budget") or {})
         if isinstance(router_context_min.get("execution_budget"), dict)
         else {}
     )
+    dataset_handles: dict[str, Any] = {
+        "dataset_path": str(dataset_path),
+        "semantic_substrate": dict(semantic_substrate or {}),
+    }
+    if dataset_config is not None:
+        dataset_handles["dataset_config"] = serialize_dataset_config(dataset_config)
     return {
         "tool_handles": {},
-        "dataset_handles": {
-            "dataset_path": str(dataset_path),
-            "semantic_substrate": dict(semantic_substrate or {}),
-            "dataset_config": dataset_config,
-        },
+        "dataset_handles": dataset_handles,
         "budget_rules": {
             "max_steps": int(execution_budget.get("max_worker_steps") or 0),
             "max_retries": int(execution_budget.get("max_retries") or 0),

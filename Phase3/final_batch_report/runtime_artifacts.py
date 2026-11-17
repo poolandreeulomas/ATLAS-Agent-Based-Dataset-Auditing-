@@ -20,7 +20,7 @@ from utils.run_logging import load_json, write_json
 DEFAULT_FINAL_BATCH_REPORT_DIR = (
     Path(__file__).resolve().parent.parent / "logs" / "final_batch_report_runs"
 )
-_RUN_INDEX_PATTERN = re.compile(r"^final_batch_report_run_(?P<index>\d{3})_")
+_RUN_INDEX_PATTERN = re.compile(r"^final_batch_report_run_(?P<index>\d+)_")
 
 
 def _format_batch_tag(batch_id: str | None) -> str:
@@ -207,7 +207,7 @@ def load_final_batch_report_bundle(
 DEFAULT_MERGER_RUNS_DIR = (
     Path(__file__).resolve().parent.parent / "logs" / "dataset_merger_runs"
 )
-_MERGER_RUN_INDEX_PATTERN = re.compile(r"^dataset_merger_run_(?P<index>\d{3})_")
+_MERGER_RUN_INDEX_PATTERN = re.compile(r"^dataset_merger_run_(?P<index>\d+)_")
 
 
 @dataclass

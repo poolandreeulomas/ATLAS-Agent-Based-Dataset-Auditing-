@@ -161,6 +161,104 @@ class DatasetPreflightReport:
     estimated_total_rows: int | None
     warnings: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    label_value_counts: dict[str, int] = field(default_factory=dict)
+    suggested_ignored_columns: list[str] = field(default_factory=list)
+
+
+_SIBLING_LABEL_EXACT_NAMES = {
+    "label",
+    "label_bin",
+    "binary_label",
+    "attack_label",
+    "attack_cat",
+    "attack_category",
+    "attack_type",
+    "type",
+    "category",
+    "subcategory",
+    "sub_category",
+    "class",
+    "target",
+    "classification",
+    "ground_truth",
+}
+
+
+def _scan_label_and_sibling_columns(
+    resolved: Path,
+    *,
+    delimiter: str,
+    encoding: str,
+    raw_to_stripped: dict[str, str],
+    selected_label_column: str,
+    candidate_sibling_columns: list[str],
+    chunksize: int = 250_000,
+) -> tuple[dict[str, int], list[str]]:
+    """Scan full label column and candidate sibling-label columns via projected usecols."""
+    stripped_to_raw = {stripped: raw for raw, stripped in raw_to_stripped.items()}
+    cols_to_read = [selected_label_column] + [
+        col for col in candidate_sibling_columns if col != selected_label_column
+    ]
+    raw_cols_to_read = [stripped_to_raw[col] for col in cols_to_read if col in stripped_to_raw]
+    if not raw_cols_to_read:
+        return {}, []
+
+    label_counts: dict[str, int] = {}
+    purity_map: dict[str, dict[str, set[str]]] = {col: {} for col in candidate_sibling_columns}
+    disqualified: set[str] = set()
+
+    reader = pd.read_csv(
+        resolved,
+        sep=delimiter,
+        usecols=raw_cols_to_read,
+        dtype=str,
+        chunksize=chunksize,
+        encoding=encoding,
+    )
+    for chunk in reader:
+        chunk.columns = [raw_to_stripped.get(str(c), str(c).strip()) for c in chunk.columns]
+        if selected_label_column not in chunk.columns:
+            continue
+        label_series = chunk[selected_label_column].dropna().astype(str).str.strip()
+        label_series = label_series[label_series != ""]
+        if label_series.empty:
+            continue
+
+        for lbl, cnt in label_series.value_counts().items():
+            label_counts[str(lbl)] = label_counts.get(str(lbl), 0) + int(cnt)
+
+        valid_idx = label_series.index
+        for col in candidate_sibling_columns:
+            if col in disqualified or col not in chunk.columns:
+                continue
+            col_series = chunk.loc[valid_idx, col].dropna().astype(str).str.strip()
+            col_series = col_series[col_series != ""]
+            if col_series.empty:
+                continue
+            pairs = pd.DataFrame(
+                {"val": col_series, "lbl": label_series.loc[col_series.index]}
+            ).drop_duplicates()
+            col_map = purity_map[col]
+            for val, lbl in zip(pairs["val"], pairs["lbl"]):
+                lbl_set = col_map.setdefault(str(val), set())
+                lbl_set.add(str(lbl))
+                if len(lbl_set) > 1 or len(col_map) > 100:
+                    disqualified.add(col)
+                    break
+
+    suggested_ignored: list[str] = []
+    if len(label_counts) >= 2:
+        for col in candidate_sibling_columns:
+            if col in disqualified:
+                continue
+            col_map = purity_map.get(col, {})
+            if len(col_map) >= 2 and all(len(lbls) == 1 for lbls in col_map.values()):
+                suggested_ignored.append(col)
+
+    ordered_counts = dict(
+        sorted(label_counts.items(), key=lambda item: (-item[1], item[0]))
+    )
+    return ordered_counts, suggested_ignored
 
 
 def _resolve_delimiter_for_path(path: Path) -> str:
@@ -340,11 +438,13 @@ def inspect_custom_dataset_preflight(
 
     # 4. Delimiter and sample read
     delimiter = _resolve_delimiter_for_path(resolved)
+    encoding_used = "utf-8"
     try:
         df_sample = pd.read_csv(resolved, sep=delimiter, nrows=sample_rows, encoding="utf-8")
     except UnicodeDecodeError:
         try:
             df_sample = pd.read_csv(resolved, sep=delimiter, nrows=sample_rows, encoding="latin-1")
+            encoding_used = "latin-1"
             warnings.append("File required Latin-1 fallback encoding; non-ASCII characters may be present.")
         except Exception as exc:
             errors.append(f"Failed to decode tabular file: {exc}")
@@ -375,8 +475,9 @@ def inspect_custom_dataset_preflight(
             errors=errors,
         )
 
-    # Clean column headers
-    df_sample.columns = [str(c).strip() for c in df_sample.columns]
+    # Clean column headers (keep raw->stripped mapping for projected scans)
+    raw_to_stripped = {str(c): str(c).strip() for c in df_sample.columns}
+    df_sample.columns = [raw_to_stripped[str(c)] for c in df_sample.columns]
     column_names = list(df_sample.columns)
     total_columns = len(column_names)
 
@@ -418,20 +519,46 @@ def inspect_custom_dataset_preflight(
     elif column_names:
         selected_label_column = column_names[-1]
 
-    # 7. Unique classes and normal class resolution
+    # 7. Full-file projected scan for global class counts and sibling-label columns
     unique_label_values: list[str] = []
     selected_normal_value: str | None = None
+    label_value_counts: dict[str, int] = {}
+    suggested_ignored_columns: list[str] = []
 
     if selected_label_column and selected_label_column in column_names:
-        series = df_sample[selected_label_column].dropna()
-        unique_label_values = [str(v).strip() for v in series.unique() if str(v).strip()]
+        candidate_sibling_cols = [
+            col
+            for col in column_names
+            if col != selected_label_column
+            and re.sub(r"[^a-z0-9]+", "_", col.strip().lower()).strip("_") in _SIBLING_LABEL_EXACT_NAMES
+        ]
+        try:
+            label_value_counts, suggested_ignored_columns = _scan_label_and_sibling_columns(
+                resolved,
+                delimiter=delimiter,
+                encoding=encoding_used,
+                raw_to_stripped=raw_to_stripped,
+                selected_label_column=selected_label_column,
+                candidate_sibling_columns=candidate_sibling_cols,
+            )
+        except Exception as exc:
+            label_value_counts, suggested_ignored_columns = {}, []
+            warnings.append(
+                f"Full-file label scan fell back to {sample_rows}-row sample ({exc})."
+            )
+
+        if label_value_counts:
+            unique_label_values = list(label_value_counts.keys())
+        else:
+            series = df_sample[selected_label_column].dropna()
+            unique_label_values = [str(v).strip() for v in series.unique() if str(v).strip()]
 
         if not unique_label_values:
-            errors.append(f"Label column '{selected_label_column}' has no valid non-null values in sample.")
+            errors.append(f"Label column '{selected_label_column}' has no valid non-null values.")
         else:
             if len(unique_label_values) < 2:
                 warnings.append(
-                    f"Sample rows contain only 1 class ({unique_label_values}). "
+                    f"Dataset contains only 1 class ({unique_label_values}) in '{selected_label_column}'. "
                     "Ensure the dataset contains both normal and anomalous instances before running shortcut/class-conditioned tools."
                 )
 
@@ -452,9 +579,22 @@ def inspect_custom_dataset_preflight(
                             break
                 if selected_normal_value is None:
                     selected_normal_value = unique_label_values[0]
+                    warnings.append(
+                        f"Normal/benign class could not be matched by convention for '{selected_label_column}'; "
+                        f"defaulted to '{selected_normal_value}'. Verify with [3] if needed."
+                    )
+
+        if suggested_ignored_columns:
+            warnings.append(
+                f"Detected sibling label column(s) 100% aligned with '{selected_label_column}': "
+                f"{', '.join(suggested_ignored_columns)}. Auto-added to ignored_columns to prevent target leakage."
+            )
 
     # 8. Remaining numeric features
-    remaining_numeric = [c for c in numeric_columns if c != selected_label_column]
+    remaining_numeric = [
+        c for c in numeric_columns
+        if c != selected_label_column and c not in suggested_ignored_columns
+    ]
     if len(remaining_numeric) == 0:
         errors.append(
             f"No numeric feature columns remain after reserving '{selected_label_column}' as the label column. "
@@ -481,4 +621,6 @@ def inspect_custom_dataset_preflight(
         estimated_total_rows=estimated_rows,
         warnings=warnings,
         errors=errors,
+        label_value_counts=label_value_counts,
+        suggested_ignored_columns=suggested_ignored_columns,
     )

@@ -12,7 +12,7 @@ from utils.run_logging import load_json, write_json
 
 DEFAULT_AGGREGATION_DIR = Path(__file__).resolve(
 ).parent.parent / "logs" / "aggregation_runs"
-_RUN_INDEX_PATTERN = re.compile(r"^aggregation_run_(?P<index>\d{3})_")
+_RUN_INDEX_PATTERN = re.compile(r"^aggregation_run_(?P<index>\d+)_")
 
 
 def _format_hypothesis_tag(hypothesis_id: str | None) -> str:

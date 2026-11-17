@@ -5,11 +5,88 @@ and returns a cleaned dataframe with valid numeric features.
 """
 
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
 from data.dataset_config import DatasetConfig
 from data.validation import DatasetValidationError, validate_label_column
+
+
+def _is_temporal_column(col_name: str, series: pd.Series) -> pd.Series | None:
+    """Attempt to parse temporal columns into datetime; return Series if >=80% parse."""
+    lowered = col_name.lower()
+    hints = ("time", "timestamp", "date")
+    if not any(hint in lowered for hint in hints):
+        return None
+    non_null = series.dropna()
+    if non_null.empty:
+        return None
+    try:
+        parsed = pd.to_datetime(series, errors="coerce", format="mixed")
+    except TypeError:
+        parsed = pd.to_datetime(series, errors="coerce")
+    valid_ratio = float(parsed.notna().sum()) / float(len(non_null))
+    if valid_ratio >= 0.8:
+        return parsed
+    return None
+
+
+def _encode_non_numeric_columns(
+    df: pd.DataFrame,
+    config: DatasetConfig,
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """Encode non-numeric feature columns (timestamps, IPs, categoricals) deterministically.
+
+    Preserves bijective frequency-ordered rank codes so cardinality, duplication,
+    and distribution tools remain exact without collisions.
+    """
+    encoded_df = df.copy()
+    ignored = set(config.ignored_columns)
+    codebooks: dict[str, dict[str, int]] = {}
+    encoding_meta: dict[str, dict[str, Any]] = {}
+
+    non_numeric_cols = [
+        col
+        for col in encoded_df.select_dtypes(exclude="number").columns.tolist()
+        if col != config.label_column and col not in ignored
+    ]
+
+    for col in non_numeric_cols:
+        series = encoded_df[col]
+        if pd.api.types.is_bool_dtype(series):
+            encoded_df[col] = series.astype(int)
+            encoding_meta[col] = {"encoding": "boolean_int"}
+            continue
+
+        parsed_dt = _is_temporal_column(str(col), series)
+        if parsed_dt is not None:
+            min_ts = parsed_dt.min()
+            encoded_df[col] = (parsed_dt - min_ts).dt.total_seconds()
+            encoding_meta[col] = {
+                "encoding": "relative_epoch_seconds",
+                "min_timestamp": str(min_ts),
+            }
+            continue
+
+        normalized = series.fillna("__MISSING__").astype(str).str.strip()
+        counts = normalized.value_counts(dropna=False)
+        ordered_categories = sorted(
+            counts.index.tolist(),
+            key=lambda cat: (-int(counts[cat]), str(cat)),
+        )
+        mapping = {cat: idx for idx, cat in enumerate(ordered_categories)}
+        encoded_df[col] = normalized.map(mapping).astype("int64")
+        codebooks[str(col)] = {str(k): int(v) for k, v in list(mapping.items())[:20]}
+        encoding_meta[str(col)] = {
+            "encoding": "frequency_rank_int",
+            "unique_categories": len(mapping),
+        }
+
+    return encoded_df, {
+        "categorical_codebooks": codebooks,
+        "encoded_metadata_columns": encoding_meta,
+    }
 
 
 def _resolve_delimiter(file_path: str | Path, configured_delimiter: str | None) -> str:
@@ -39,13 +116,13 @@ def _build_clean_columns(df: pd.DataFrame, config: DatasetConfig) -> list[str]:
 
     if config.non_numeric_policy == "drop":
         keep_columns = [config.label_column] + valid_numeric_features
-    elif config.non_numeric_policy == "keep":
+    elif config.non_numeric_policy in {"keep", "encode_metadata"}:
         keep_columns = [
             col for col in df.columns if col not in set(config.ignored_columns)
         ]
     else:
         raise DatasetValidationError(
-            "Configuration error: non_numeric_policy must be 'drop' or 'keep'."
+            "Configuration error: non_numeric_policy must be 'drop', 'keep', or 'encode_metadata'."
         )
 
     return keep_columns
@@ -101,6 +178,11 @@ def load_dataset(file_path: str | Path, config: DatasetConfig) -> tuple[pd.DataF
 
     keep_columns = _build_clean_columns(df, effective_config)
     cleaned_df = df[keep_columns].copy()
+
+    if effective_config.non_numeric_policy == "encode_metadata":
+        cleaned_df, meta_info = _encode_non_numeric_columns(cleaned_df, effective_config)
+        cleaned_df.attrs["categorical_codebooks"] = meta_info["categorical_codebooks"]
+        cleaned_df.attrs["encoded_metadata_columns"] = meta_info["encoded_metadata_columns"]
 
     if effective_config.label_column != config.label_column:
         cleaned_df = cleaned_df.rename(

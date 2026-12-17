@@ -296,9 +296,8 @@ def render_phase3a_components_menu() -> str:
         *(_section(
             "Auditing & Reporting",
             [
-                "Audit batch results and generate final structured reports.",
+                "Generate final structured reports from canonical state.",
                 "",
-                "[10] Final Batch Auditor",
                 "[13] Final Batch Report",
             ],
         )),
@@ -937,61 +936,6 @@ def render_critic_menu(*, dataset_name: str, model_name: str, latest_run_name: s
     return _block("Critic", lines)
 
 
-def render_final_batch_auditor_menu(*, dataset_name: str, model_name: str, latest_run_name: str | None) -> str:
-    lines = [
-        *_meta_lines("Home / ATLAS Components / Final Batch Auditor",
-                     "Terminal debugging-oriented batch inspection over one committed final State Manager state with artifact-first review. Run, latest-run review, and saved-run browsing are available; evaluate/debug/config remain planned."),
-        *(_section(
-            "Session",
-            _kv_lines(
-                [
-                    ("dataset", dataset_name),
-                    ("model", model_name),
-                    ("latest_run", latest_run_name or "none"),
-                ]
-            ),
-        )),
-        *(_section(
-            "Execution",
-            _menu_lines(
-                [
-                    ("R", "Run Final Batch Auditor  <available>"),
-                ]
-            ),
-        )),
-        *(_section(
-            "Review & History",
-            _menu_lines(
-                [
-                    ("L", "Review Latest Final Batch Audit  <available>"),
-                    ("V", "View Saved Final Batch Audits  <available>"),
-                    ("H", "Browse Latest ATLAS Hypotheses  <available>"),
-                ]
-            ),
-        )),
-        *(_section(
-            "Debugging & Evaluation",
-            _menu_lines(
-                [
-                    ("D", "Debug / Replay Final Batch Audit  <planned>"),
-                    ("E", "Evaluate Final Batch Audits  <planned>"),
-                ]
-            ),
-        )),
-        *(_section(
-            "Configuration & Navigation",
-            _menu_lines(
-                [
-                    ("C", "Final Batch Auditor Config  <planned>"),
-                    ("B", "Back"),
-                    ("Q", "Quit"),
-                ]
-            ),
-        )),
-    ]
-    return _block("Final Batch Auditor", lines)
-
-
 def render_final_batch_report_menu(*, dataset_name: str, model_name: str, latest_run_name: str | None) -> str:
     lines = [
         *_meta_lines("Home / ATLAS Components / Final Batch Report",
@@ -1345,33 +1289,6 @@ def render_recent_critic_runs(paths: list[Path], limit: int) -> str:
           _menu_lines([("N", "Change number of visible runs"), ("B", "Back"), ("Q", "Quit")]))),
     ]
     return _block("Saved Critic Runs", lines)
-
-
-def render_recent_final_batch_auditor_runs(paths: list[Path], limit: int) -> str:
-    if not paths:
-        return _block(
-            "Saved Final Batch Audits",
-            [
-                *_meta_lines("ATLAS Components / Final Batch Auditor / Saved Runs",
-                             "Select a saved Final Batch Auditor run directory."),
-                "No Final Batch Auditor run artifacts were found in logs/final_batch_auditor_runs.",
-                "",
-                *(_section("Actions",
-                  _menu_lines([("B", "Back"), ("Q", "Quit")]))),
-            ],
-        )
-
-    lines = [
-        *_meta_lines("ATLAS Components / Final Batch Auditor / Saved Runs",
-                     "Select a saved Final Batch Auditor run directory."),
-        f"Showing latest {len(paths)} run(s) out of limit {limit}.",
-        "",
-        *(_section("Available Runs",
-          [f"[{index}] {path.name}" for index, path in enumerate(paths, start=1)])),
-        *(_section("Actions",
-          _menu_lines([("N", "Change number of visible runs"), ("B", "Back"), ("Q", "Quit")]))),
-    ]
-    return _block("Saved Final Batch Audits", lines)
 
 
 def render_recent_final_batch_report_runs(paths: list[Path], limit: int) -> str:
@@ -1759,39 +1676,6 @@ def render_critic_run_review(
         *(_section("Actions", _menu_lines(options))),
     ]
     return _block("Critic Review", lines)
-
-
-def render_final_batch_auditor_run_review(
-    *,
-    run_name: str,
-    summary_pairs: list[tuple[str, str]],
-    artifact_paths: dict[str, str],
-    options: list[tuple[str, str]],
-) -> str:
-    lines = [
-        *_meta_lines("ATLAS Components / Final Batch Auditor / Review",
-                     "Inspect final audit input refs, debugging report, validation, prompt-response text, and artifacts."),
-        run_name,
-        "",
-        *(_section("Summary", _kv_lines(summary_pairs))),
-        *(_section(
-            "Artifacts",
-            _kv_lines(
-                [
-                    ("component_run", artifact_paths.get(
-                        "component_run_path", "unavailable")),
-                    ("final_audit_input", artifact_paths.get(
-                        "final_audit_input_path", "unavailable")),
-                    ("debugging_audit_report", artifact_paths.get(
-                        "debugging_audit_report_path", "unavailable")),
-                    ("validation", artifact_paths.get(
-                        "validation_report_path", "unavailable")),
-                ]
-            ),
-        )),
-        *(_section("Actions", _menu_lines(options))),
-    ]
-    return _block("Final Batch Auditor Review", lines)
 
 
 def render_final_batch_report_run_review(
@@ -2252,7 +2136,6 @@ def render_session_config(
     worker_model_name: str,
     synthesis_model_name: str,
     critic_model_name: str | None = None,
-    judge_model_name: str,
     dataset_name: str,
     trace_enabled: bool,
     max_steps: int,
@@ -2263,7 +2146,6 @@ def render_session_config(
         ("planning_model", planning_model_name),
         ("worker_model", worker_model_name),
         ("synthesis_model", synthesis_model_name),
-        ("judge_model", judge_model_name),
         ("dataset", dataset_name),
         ("max_steps", str(max_steps)),
         ("live_trace", "on" if trace_enabled else "off"),
@@ -2288,7 +2170,6 @@ def render_session_config(
                     ("3", "Change Worker Model"),
                     ("4", "Change Synthesis Model"),
                     ("5", "Change Critic Model"),
-                    ("6", "Change Judge Model"),
                 ]
             ),
         )),
@@ -2296,10 +2177,10 @@ def render_session_config(
             "Environment & Execution",
             _menu_lines(
                 [
-                    ("7", "Select Partition"),
-                    ("8", "Toggle Live Trace"),
-                    ("9", "Change Max Steps"),
-                    ("10", "Change Evaluation Window"),
+                    ("6", "Select Partition"),
+                    ("7", "Toggle Live Trace"),
+                    ("8", "Change Max Steps"),
+                    ("9", "Change Evaluation Window"),
                 ]
             ),
         )),
@@ -2706,120 +2587,6 @@ def render_saved_report(artifact_paths: dict[str, str]) -> str:
         [
             *_meta_lines("Evaluate Runs / Save Report",
                          "Artifacts were written under reports/evaluations."),
-            *(_section(
-                "Artifacts",
-                _kv_lines(
-                    [
-                        ("report_text", artifact_paths.get(
-                            "report_text_path", "unavailable")),
-                        ("report_json", artifact_paths.get(
-                            "report_json_path", "unavailable")),
-                    ]
-                ),
-            )),
-        ],
-    )
-
-
-def render_judge_source_selection(*, judge_model_name: str) -> str:
-    lines = [
-        *_meta_lines("Home / Run Judge / Source",
-                     "Choose the judge input source."),
-        *(_section("Current Judge Model", [f"- {judge_model_name}"])),
-        *(_section(
-            "Sources",
-            _menu_lines(
-                [
-                    ("1", "Latest N Runs"),
-                    ("2", "Explicit Run Paths"),
-                    ("3", "Existing JIF File(s)"),
-                    ("B", "Back"),
-                    ("Q", "Quit"),
-                ]
-            ),
-        )),
-    ]
-    return _block("Run Judge", lines)
-
-
-def render_judge_mode_selection() -> str:
-    lines = [
-        *_meta_lines("Home / Run Judge / Mode", "Choose the analysis mode."),
-        *(_section(
-            "Modes",
-            _menu_lines(
-                [
-                    ("1", "Multi-Run Analysis"),
-                    ("2", "Single-Run Debug"),
-                    ("B", "Back"),
-                    ("Q", "Quit"),
-                ]
-            ),
-        )),
-    ]
-    return _block("Judge Mode", lines)
-
-
-def render_judge_report(
-    *,
-    title: str,
-    mode: str,
-    model_name: str,
-    source_summary: str,
-    report: dict[str, Any],
-    path_label: str | None = None,
-    hint: str | None = None,
-) -> str:
-    lines: list[str] = []
-    if path_label:
-        lines.extend(_meta_lines(path_label, hint))
-    lines.extend(
-        _section(
-            "Report Metadata",
-            _kv_lines(
-                [
-                    ("mode", mode),
-                    ("model", model_name),
-                    ("source", source_summary),
-                ]
-            ),
-        )
-    )
-    lines.extend(_section("Behavior Summary", _wrap_line(
-        str(report.get("behavior_summary", "No behavior summary available.")))))
-
-    def _claim_lines(items: list[dict[str, Any]]) -> list[str]:
-        if not items:
-            return ["- none"]
-        output: list[str] = []
-        for item in items:
-            output.extend(_wrap_line(str(item.get("statement", ""))))
-            output.extend(_wrap_field(
-                "Confidence", str(item.get("confidence", "low"))))
-            output.extend(_wrap_field(
-                "Evidence", ", ".join(item.get("evidence", []))))
-            output.append("")
-        if output and output[-1] == "":
-            output.pop()
-        return output
-
-    lines.extend(_section("Key Patterns", _claim_lines(
-        list(report.get("key_patterns", [])))))
-    lines.extend(_section("Weaknesses", _claim_lines(
-        list(report.get("weaknesses", [])))))
-    lines.extend(_section("Strengths", _claim_lines(
-        list(report.get("strengths", [])))))
-    lines.extend(_section("Recommendations", _claim_lines(
-        list(report.get("recommendations", [])))))
-    return _block(title, lines)
-
-
-def render_saved_judge_report(artifact_paths: dict[str, str]) -> str:
-    return _block(
-        "Saved Judge Report",
-        [
-            *_meta_lines("Run Judge / Save Report",
-                         "Artifacts were written under reports/judge."),
             *(_section(
                 "Artifacts",
                 _kv_lines(

@@ -36,11 +36,6 @@ from aggregation.runner import run_aggregation
 from aggregation.runtime_artifacts import list_aggregation_run_dirs, load_aggregation_bundle
 from critic.runner import run_critic
 from critic.runtime_artifacts import list_critic_run_dirs, load_critic_bundle
-from final_batch_auditor.runner import run_final_batch_auditor
-from final_batch_auditor.runtime_artifacts import (
-    list_final_batch_auditor_run_dirs,
-    load_final_batch_auditor_bundle,
-)
 from final_batch_report.runner import run_dataset_merger, run_final_batch_report
 from final_batch_report.round_runner import regenerate_round_report, run_round_report
 from final_batch_report.runtime_artifacts import (
@@ -77,8 +72,6 @@ from interface.terminal_ui import (
     render_aggregation_run_review,
     render_critic_menu,
     render_critic_run_review,
-    render_final_batch_auditor_menu,
-    render_final_batch_auditor_run_review,
     render_final_batch_report_config_menu,
     render_final_batch_report_menu,
     render_final_batch_report_run_review,
@@ -126,9 +119,6 @@ from interface.terminal_ui import (
     render_benign_value_selection_menu,
     render_error,
     render_feature_analysis,
-    render_judge_mode_selection,
-    render_judge_report,
-    render_judge_source_selection,
     render_model_selection,
     render_multi_run_summary,
     render_evaluation_aggregate,
@@ -137,7 +127,6 @@ from interface.terminal_ui import (
     render_info,
     render_main_menu,
     render_recent_critic_runs,
-    render_recent_final_batch_auditor_runs,
     render_recent_phase3a_runtime_runs,
     render_recent_planner_runs,
     render_recent_hypothesis_ranking_runs,
@@ -152,7 +141,6 @@ from interface.terminal_ui import (
     render_recent_tool_runs,
     render_run_review,
     render_run_summary,
-    render_saved_judge_report,
     render_saved_report,
     render_semantic_extraction_menu,
     render_semantic_extraction_run_review,
@@ -273,7 +261,6 @@ class SessionConfig:
     worker_model_name: str | None = None
     synthesis_model_name: str | None = None
     critic_model_name: str | None = None
-    judge_model_name: str = "gpt-4.1"
     dataset_name: str | None = None
     custom_dataset_path: Path | None = None
     custom_dataset_config: DatasetConfig | None = None
@@ -492,24 +479,6 @@ class CriticRunContext:
 
 
 @dataclass
-class FinalBatchAuditorRunContext:
-    """Cached Final Batch Auditor component run context for CLI inspection."""
-
-    artifact_paths: dict[str, str]
-    component_run: dict[str, Any]
-    final_audit_input: dict[str, Any]
-    final_state_summary: dict[str, Any]
-    round_history_summary: list[dict[str, Any]]
-    process_signal_summary: dict[str, Any]
-    prompt_text: str
-    raw_response_text: str
-    debugging_audit_report: dict[str, Any]
-    validation_report: dict[str, Any]
-    runtime_metrics: dict[str, Any]
-    replay_metadata: dict[str, Any] | None = None
-
-
-@dataclass
 class FinalBatchReportRunContext:
     """Cached Final Batch Report Generator component run context for CLI inspection."""
 
@@ -554,7 +523,6 @@ class Phase3ARuntimeRunContext:
     event_stream: list[dict[str, Any]] | None = None
     terminal_log_text: str = ""
     semantic_extraction_run: SemanticExtractionRunContext | None = None
-    final_batch_auditor_run: FinalBatchAuditorRunContext | None = None
     replay_metadata: dict[str, Any] | None = None
 
 
@@ -630,7 +598,6 @@ PHASE3A_SYNTHESIS_COMPONENTS = {
     "aggregation",
     "state_manager",
     "critic",
-    "final_batch_auditor",
 }
 PHASE3A_RUNTIME_MODE_LABELS = {
     "cognitive_only": "Cognitive Chain",
@@ -661,7 +628,6 @@ class NidsAgentCli:
         self._view_aggregation_runs_limit = 5
         self._view_state_manager_runs_limit = 5
         self._view_critic_runs_limit = 5
-        self._view_final_batch_auditor_runs_limit = 5
         self._view_final_batch_report_runs_limit = 5
         self._view_phase3a_runtime_runs_limit = 5
         self._selected_view_run: RunContext | None = None
@@ -685,8 +651,6 @@ class NidsAgentCli:
         self._selected_state_manager_run: StateManagerRunContext | None = None
         self._last_critic_run: CriticRunContext | None = None
         self._selected_critic_run: CriticRunContext | None = None
-        self._last_final_batch_auditor_run: FinalBatchAuditorRunContext | None = None
-        self._selected_final_batch_auditor_run: FinalBatchAuditorRunContext | None = None
         self._last_final_batch_report_run: FinalBatchReportRunContext | None = None
         self._selected_final_batch_report_run: FinalBatchReportRunContext | None = None
         self._last_phase3a_runtime_run: Phase3ARuntimeRunContext | None = None
@@ -742,7 +706,6 @@ class NidsAgentCli:
             "aggregation": self._aggregation_menu,
             "state_manager": self._state_manager_menu,
             "critic": self._critic_menu,
-            "final_batch_auditor": self._final_batch_auditor_menu,
             "final_batch_report": self._final_batch_report_menu,
             "partition_memory": self._partition_memory_menu,
             "coverage_builder": self._coverage_builder_menu,
@@ -1125,7 +1088,7 @@ class NidsAgentCli:
     def _phase3a_components_menu(self) -> str:
         self._render(render_phase3a_components_menu())
         choice = self._read_menu_choice(
-            {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "B", "Q"})
+            {"1", "2", "3", "4", "5", "6", "7", "8", "9", "11", "12", "13", "14", "15", "16", "17", "B", "Q"})
         # For the Phase 3A Batch Runtime flow we prefer a cleaner menu view
         # without availability noise; re-render without the marker when the
         # user explicitly requests the batch runtime route. This preserves
@@ -1154,8 +1117,6 @@ class NidsAgentCli:
             return "state_manager"
         if choice == "9":
             return "critic"
-        if choice == "10":
-            return "final_batch_auditor"
         if choice == "12":
             return "phase3a_runtime"
         if choice == "13":
@@ -1672,50 +1633,6 @@ class NidsAgentCli:
         if choice == "C":
             return self._critic_config_flow()
         return self._view_critic_runs_menu()
-
-    def _final_batch_auditor_menu(self) -> str:
-        latest_run_context = (
-            self._last_final_batch_auditor_run or self._get_latest_final_batch_auditor_run_context()
-        )
-        latest_run_name = None
-        if latest_run_context is not None:
-            latest_run_name = Path(
-                latest_run_context.artifact_paths.get("component_run_path", "")
-            ).parent.name or None
-
-        self._render(
-            render_final_batch_auditor_menu(
-                dataset_name=self._get_selected_dataset_label(),
-                model_name=self._resolve_phase3a_model_name(
-                    "final_batch_auditor"),
-                latest_run_name=latest_run_name,
-            )
-        )
-
-        choice = self._read_letter_choice(
-            {"R", "L", "V", "E", "D", "C", "B", "Q"})
-        if choice == "Q":
-            self._quit()
-            return "final_batch_auditor"
-        if choice == "B":
-            return "phase3a"
-        if choice == "R":
-            return self._run_final_batch_auditor_flow()
-        if choice == "L":
-            return self._latest_final_batch_auditor_run_menu()
-        if choice in {"E", "D", "C"}:
-            pending_actions = {
-                "E": "evaluation",
-                "D": "debug / replay",
-                "C": "config",
-            }
-            self._show_component_action_pending(
-                component_name="Final Batch Auditor",
-                action_name=pending_actions[choice],
-                implemented_summary="run, latest-run review, and saved-run browsing are available",
-            )
-            return "final_batch_auditor"
-        return self._view_final_batch_auditor_runs_menu()
 
     def _final_batch_report_menu(self) -> str:
         latest_run_context = (
@@ -2283,7 +2200,7 @@ class NidsAgentCli:
         from dataset_runtime.orchestrator import run_full_dataset
         from dataset_runtime.runtime_artifacts import SinglePartitionResult
         from phase3_runtime.orchestrator import run_phase3a_batch
-        from main import build_phase3a_llm_callables
+        from main import build_phase3a_llm_callables, main as run_main
 
         def run_single_batch(partition_name: str) -> SinglePartitionResult:
             try:
@@ -2870,57 +2787,6 @@ class NidsAgentCli:
         if result == "quit":
             self._quit()
             return "session"
-        return "main"
-
-    def _judge_menu(self) -> str:
-        self._render(render_judge_source_selection(
-            judge_model_name=self.session_config.judge_model_name))
-        source_choice = self._read_menu_choice({"1", "2", "3", "B", "Q"})
-        if source_choice == "B":
-            return "main"
-        if source_choice == "Q":
-            self._quit()
-            return "judge"
-
-        self._render(render_judge_mode_selection())
-        mode_choice = self._read_menu_choice({"1", "2", "B", "Q"})
-        if mode_choice == "B":
-            return "main"
-        if mode_choice == "Q":
-            self._quit()
-            return "judge"
-
-        mode = "multi_run" if mode_choice == "1" else "single_run"
-
-        try:
-            payload, source_summary = self._build_jif_payload_for_judge(
-                source_choice=source_choice,
-                mode=mode,
-            )
-            judge_result = run_judge(
-                payload,
-                model_name=self.session_config.judge_model_name,
-                mode=mode,
-                prefix="cli_judge",
-            )
-        except Exception as exc:  # noqa: BLE001
-            self._show_error(f"failed to run judge: {exc}")
-            return "main"
-
-        self._render(
-            render_judge_report(
-                title="Judge Report",
-                mode=judge_result["mode"],
-                model_name=self.session_config.judge_model_name,
-                source_summary=source_summary,
-                report=judge_result["report"],
-                path_label="Home / Run Judge / Report",
-                hint="LLM-grounded analysis over JIF only.",
-            )
-        )
-        self._wait_for_enter()
-        self._render(render_saved_judge_report(judge_result["artifact_paths"]))
-        self._wait_for_enter()
         return "main"
 
     def _read_letter_choice(self, valid_choices: set[str]) -> str:
@@ -3537,62 +3403,6 @@ class NidsAgentCli:
                 return "critic"
             self._handle_critic_review_choice(choice, self._last_critic_run)
 
-    def _run_final_batch_auditor_flow(self) -> str:
-        source_run = self._prompt_final_batch_auditor_source()
-        if source_run is None:
-            return "final_batch_auditor"
-
-        if not source_run.updated_batch_state or not source_run.component_run.get("state_committed", False):
-            self._show_error(
-                "Selected State Manager run does not contain a committed canonical state.")
-            return "final_batch_auditor"
-
-        is_final_batch = self._prompt_final_batch_terminal_flag()
-        if is_final_batch is None:
-            return "final_batch_auditor"
-
-        try:
-            bundle = run_final_batch_auditor(
-                {
-                    "artifact_paths": dict(source_run.artifact_paths),
-                    "component_run": dict(source_run.component_run),
-                    "prior_state": dict(source_run.prior_state),
-                    "aggregation_handoff": dict(source_run.aggregation_handoff),
-                    "state_manager_context": dict(source_run.state_manager_context),
-                    "state_delta_record": dict(source_run.state_delta_record),
-                    "updated_batch_state": dict(source_run.updated_batch_state),
-                    "state_update_result": dict(source_run.state_update_result),
-                    "validation_report": dict(source_run.validation_report),
-                    "runtime_metrics": dict(source_run.runtime_metrics),
-                },
-                model_name=self._resolve_phase3a_model_name(
-                    "final_batch_auditor"),
-                caller_mode="cli",
-                is_final_batch=is_final_batch,
-            )
-        except Exception as exc:  # noqa: BLE001
-            self._show_error(f"final batch auditor failed: {exc}")
-            return "final_batch_auditor"
-
-        self._last_final_batch_auditor_run = self._build_final_batch_auditor_run_context(
-            bundle)
-        self._selected_final_batch_auditor_run = self._last_final_batch_auditor_run
-
-        while True:
-            self._render_final_batch_auditor_run_review(
-                self._last_final_batch_auditor_run)
-            choice = self._read_menu_choice(
-                {"1", "2", "3", "4", "5", "B", "Q"})
-            if choice == "Q":
-                self._quit()
-                return "final_batch_auditor"
-            if choice == "B":
-                return "final_batch_auditor"
-            self._handle_final_batch_auditor_review_choice(
-                choice,
-                self._last_final_batch_auditor_run,
-            )
-
     def _run_phase3a_runtime_flow(self, execution_mode: str = "full_batch") -> str:
         dataset_path = self._get_selected_dataset_path()
         component_model_names = self._build_phase3a_component_model_names()
@@ -3661,7 +3471,7 @@ class NidsAgentCli:
         while True:
             self._render_phase3a_runtime_run_review(run_context)
             choice = self._read_menu_choice(
-                {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "B", "Q"}
+                {"1", "2", "3", "4", "5", "7", "8", "9", "10", "11", "12", "13", "B", "Q"}
             )
             if choice == "Q":
                 self._quit()
@@ -3762,7 +3572,7 @@ class NidsAgentCli:
                 while True:
                     self._render_phase3a_runtime_run_review(run_context)
                     sub_choice = self._read_menu_choice(
-                        {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "B", "Q"}
+                        {"1", "2", "3", "4", "5", "7", "8", "9", "10", "11", "12", "13", "B", "Q"}
                     )
                     if sub_choice == "Q":
                         self._quit()
@@ -3872,7 +3682,7 @@ class NidsAgentCli:
                 while True:
                     self._render_phase3a_runtime_run_review(run_context)
                     sub_choice = self._read_menu_choice(
-                        {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "B", "Q"}
+                        {"1", "2", "3", "4", "5", "7", "8", "9", "10", "11", "12", "13", "B", "Q"}
                     )
                     if sub_choice == "Q":
                         self._quit()
@@ -3976,7 +3786,6 @@ class NidsAgentCli:
             "aggregation": self._resolve_phase3a_model_name("aggregation"),
             "state_manager": self._resolve_phase3a_model_name("state_manager"),
             "critic": self._resolve_phase3a_model_name("critic"),
-            "final_batch_auditor": self._resolve_phase3a_model_name("final_batch_auditor"),
             "final_batch_report": self._resolve_phase3a_model_name("final_batch_report"),
         }
 
@@ -4388,49 +4197,6 @@ class NidsAgentCli:
 
         self._clear_screen()
         print("Choose Critic source State Manager run:")
-        print()
-
-        valid_choices: set[str] = {"B"}
-        if session_run is not None:
-            session_name = Path(
-                session_path).parent.name or "latest_session_state_manager"
-            print(f"[1] Use latest session State Manager run ({session_name})")
-            valid_choices.add("1")
-        if saved_run is not None and saved_path != session_path:
-            saved_name = Path(
-                saved_path).parent.name or "latest_saved_state_manager"
-            print(f"[2] Use latest saved State Manager run ({saved_name})")
-            valid_choices.add("2")
-        print("[B] Back")
-
-        while True:
-            choice = self._read_menu_choice(valid_choices)
-            if choice == "B":
-                return None
-            if choice == "1" and session_run is not None:
-                return session_run
-            if choice == "2" and saved_run is not None:
-                return saved_run
-
-    def _prompt_final_batch_auditor_source(self) -> StateManagerRunContext | None:
-        session_run = self._last_state_manager_run
-        saved_run = self._get_latest_state_manager_run_context()
-
-        session_path = ""
-        saved_path = ""
-        if session_run is not None:
-            session_path = session_run.artifact_paths.get(
-                "component_run_path", "")
-        if saved_run is not None:
-            saved_path = saved_run.artifact_paths.get("component_run_path", "")
-
-        if session_run is None and saved_run is None:
-            self._show_error(
-                "No State Manager run is available yet. Run State Manager first.")
-            return None
-
-        self._clear_screen()
-        print("Choose Final Batch Auditor source State Manager run:")
         print()
 
         valid_choices: set[str] = {"B"}
@@ -6749,98 +6515,6 @@ class NidsAgentCli:
         )
         self._wait_for_enter()
 
-    def _handle_final_batch_auditor_review_choice(
-        self,
-        choice: str,
-        run_context: FinalBatchAuditorRunContext,
-    ) -> None:
-        if choice == "1":
-            self._render(
-                render_tool_json_view(
-                    title="Final Batch Audit Input Summary",
-                    path_label="ATLAS Components / Final Batch Auditor / Review / Input Summary",
-                    payload={
-                        "final_audit_input": run_context.final_audit_input,
-                        "final_state_summary": run_context.final_state_summary,
-                        "round_history_summary": run_context.round_history_summary,
-                        "process_signal_summary": run_context.process_signal_summary,
-                    },
-                    hint="Bounded terminal audit refs and summaries used for retrospective inspection.",
-                )
-            )
-            self._wait_for_enter()
-            return
-        if choice == "2":
-            self._render(
-                render_tool_json_view(
-                    title="Debugging Audit Report",
-                    path_label="ATLAS Components / Final Batch Auditor / Review / Debugging Report",
-                    payload=run_context.debugging_audit_report,
-                    hint="Terminal debugging-oriented retrospective batch report.",
-                )
-            )
-            self._wait_for_enter()
-            return
-        if choice == "3":
-            self._render(
-                render_tool_json_view(
-                    title="Validation Report",
-                    path_label="ATLAS Components / Final Batch Auditor / Review / Validation",
-                    payload=run_context.validation_report,
-                    hint="Terminal gate, input, parse, and report-boundary validation outcome.",
-                )
-            )
-            self._wait_for_enter()
-            return
-        if choice == "4":
-            self._render(
-                render_text_view(
-                    title="Final Batch Auditor Prompt / Response",
-                    path_label="ATLAS Components / Final Batch Auditor / Review / Prompt Response",
-                    content=self._build_final_batch_auditor_prompt_response_text(
-                        run_context),
-                    hint="Exact prompt sent to the model and the raw response returned.",
-                )
-            )
-            self._wait_for_enter()
-            return
-
-        metrics = [
-            ("request_id", str(run_context.component_run.get("request_id", "unknown"))),
-            ("prompt_version", str(run_context.component_run.get(
-                "prompt_version", "unknown"))),
-            ("duration_ms", str(run_context.runtime_metrics.get("duration_ms", 0.0))),
-            ("terminal_gate", str(run_context.runtime_metrics.get(
-                "terminal_gate_status", "unknown"))),
-            ("traceability_ref_count", str(
-                run_context.runtime_metrics.get("traceability_ref_count", 0))),
-            ("round_ref_count", str(run_context.runtime_metrics.get("round_ref_count", 0))),
-            ("history_ref_count", str(
-                run_context.runtime_metrics.get("history_ref_count", 0))),
-            ("audit_mode", str(run_context.runtime_metrics.get(
-                "audit_mode", "authoritative"))),
-            ("fresh_execution", str(
-                run_context.runtime_metrics.get("fresh_execution", True))),
-            ("schema_version", str(run_context.runtime_metrics.get(
-                "schema_version", "unknown"))),
-        ]
-        self._render(
-            render_technical_details(
-                title="Final Batch Auditor Technical Details",
-                run_name=Path(run_context.artifact_paths.get(
-                    "component_run_path", "")).parent.name or None,
-                metrics=metrics,
-                tools_used=["final_batch_auditor"],
-                artifact_paths={
-                    "run_log_path": run_context.artifact_paths.get("component_run_path", "unavailable"),
-                    "metrics_log_path": run_context.artifact_paths.get("runtime_metrics_path", "unavailable"),
-                },
-                path_label="ATLAS Components / Final Batch Auditor / Review / Technical Details",
-                hint="Artifact-first debugging surface for terminal batch audits.",
-            )
-        )
-        self._wait_for_enter()
-
     def _print_tool_inventory(self) -> None:
         records = get_tool_capability_records()
         ordered_records = [records[name] for name in sorted(records.keys())]
@@ -7023,24 +6697,6 @@ class NidsAgentCli:
                 return "critic"
             self._handle_critic_review_choice(choice, run_context)
 
-    def _latest_final_batch_auditor_run_menu(self) -> str:
-        run_context = self._get_latest_final_batch_auditor_run_context()
-        if run_context is None:
-            self._show_error(
-                "No persisted Final Batch Auditor runs are available yet.")
-            return "final_batch_auditor"
-
-        while True:
-            self._render_final_batch_auditor_run_review(run_context)
-            choice = self._read_menu_choice(
-                {"1", "2", "3", "4", "5", "B", "Q"})
-            if choice == "Q":
-                self._quit()
-                return "final_batch_auditor"
-            if choice == "B":
-                return "final_batch_auditor"
-            self._handle_final_batch_auditor_review_choice(choice, run_context)
-
     def _latest_phase3a_runtime_run_menu(self) -> str:
         run_context = self._get_latest_phase3a_runtime_run_context()
         if run_context is None:
@@ -7051,7 +6707,7 @@ class NidsAgentCli:
         while True:
             self._render_phase3a_runtime_run_review(run_context)
             choice = self._read_menu_choice(
-                {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "B", "Q"})
+                {"1", "2", "3", "4", "5", "7", "8", "9", "10", "11", "12", "13", "B", "Q"})
             if choice == "Q":
                 self._quit()
                 return "phase3a_runtime"
@@ -7538,57 +7194,6 @@ class NidsAgentCli:
                     break
                 self._handle_critic_review_choice(review_choice, run_context)
 
-    def _view_final_batch_auditor_runs_menu(self) -> str:
-        while True:
-            recent_runs = list_final_batch_auditor_run_dirs(
-                limit=self._view_final_batch_auditor_runs_limit
-            )
-            self._render(
-                render_recent_final_batch_auditor_runs(
-                    recent_runs,
-                    self._view_final_batch_auditor_runs_limit,
-                )
-            )
-            if not recent_runs:
-                choice = self._read_letter_choice({"B", "Q"})
-                if choice == "Q":
-                    self._quit()
-                    return "final_batch_auditor"
-                return "final_batch_auditor"
-
-            valid_choices = {str(index) for index in range(
-                1, len(recent_runs) + 1)} | {"N", "B", "Q"}
-            choice = self._read_menu_choice(valid_choices)
-            if choice == "Q":
-                self._quit()
-                return "final_batch_auditor"
-            if choice == "B":
-                return "final_batch_auditor"
-            if choice == "N":
-                self._change_view_final_batch_auditor_runs_limit()
-                continue
-
-            selected_dir = recent_runs[int(choice) - 1]
-            try:
-                run_context = self._load_final_batch_auditor_run_context(
-                    selected_dir)
-            except Exception as exc:  # noqa: BLE001
-                self._show_error(
-                    f"failed to load Final Batch Auditor run: {exc}")
-                continue
-
-            while True:
-                self._render_final_batch_auditor_run_review(run_context)
-                review_choice = self._read_menu_choice(
-                    {"1", "2", "3", "4", "5", "B", "Q"})
-                if review_choice == "Q":
-                    self._quit()
-                    return "final_batch_auditor"
-                if review_choice == "B":
-                    break
-                self._handle_final_batch_auditor_review_choice(
-                    review_choice, run_context)
-
     def _view_phase3a_runtime_runs_menu(self) -> str:
         while True:
             recent_runs = list_phase3a_runtime_run_dirs(
@@ -7631,7 +7236,7 @@ class NidsAgentCli:
             while True:
                 self._render_phase3a_runtime_run_review(run_context)
                 review_choice = self._read_menu_choice(
-                    {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "B", "Q"})
+                    {"1", "2", "3", "4", "5", "7", "8", "9", "10", "11", "12", "13", "B", "Q"})
                 if review_choice == "Q":
                     self._quit()
                     return "phase3a_runtime"
@@ -7807,21 +7412,6 @@ class NidsAgentCli:
             self._view_critic_runs_limit = limit
             return
 
-    def _change_view_final_batch_auditor_runs_limit(self) -> None:
-        self._clear_screen()
-        print("Enter number of Final Batch Auditor runs to show:")
-        while True:
-            raw_value = input("> ").strip()
-            if not raw_value.isdigit():
-                print("Enter a positive integer.")
-                continue
-            limit = int(raw_value)
-            if limit <= 0:
-                print("Enter a positive integer.")
-                continue
-            self._view_final_batch_auditor_runs_limit = limit
-            return
-
     def _get_latest_tool_run_context(self) -> ToolRunContext | None:
         latest_runs = list_tool_run_dirs(limit=1)
         if not latest_runs:
@@ -7881,12 +7471,6 @@ class NidsAgentCli:
         if not latest_runs:
             return None
         return self._load_critic_run_context(latest_runs[0])
-
-    def _get_latest_final_batch_auditor_run_context(self) -> FinalBatchAuditorRunContext | None:
-        latest_runs = list_final_batch_auditor_run_dirs(limit=1)
-        if not latest_runs:
-            return None
-        return self._load_final_batch_auditor_run_context(latest_runs[0])
 
     def _get_latest_phase3a_runtime_run_context(self) -> Phase3ARuntimeRunContext | None:
         latest_runs = list_phase3a_runtime_run_dirs()
@@ -8273,30 +7857,6 @@ class NidsAgentCli:
                 "replay_metadata") else None,
         )
 
-    def _load_final_batch_auditor_run_context(
-        self,
-        run_dir: Path,
-    ) -> FinalBatchAuditorRunContext:
-        bundle = load_final_batch_auditor_bundle(run_dir)
-        return FinalBatchAuditorRunContext(
-            artifact_paths=dict(bundle.get("artifact_paths", {})),
-            component_run=dict(bundle.get("component_run", {})),
-            final_audit_input=dict(bundle.get("final_audit_input", {})),
-            final_state_summary=dict(bundle.get("final_state_summary", {})),
-            round_history_summary=list(
-                bundle.get("round_history_summary", [])),
-            process_signal_summary=dict(
-                bundle.get("process_signal_summary", {})),
-            prompt_text=str(bundle.get("rendered_prompt", "")),
-            raw_response_text=str(bundle.get("raw_response", "")),
-            debugging_audit_report=dict(
-                bundle.get("debugging_audit_report", {})),
-            validation_report=dict(bundle.get("validation_report", {})),
-            runtime_metrics=dict(bundle.get("runtime_metrics", {})),
-            replay_metadata=dict(bundle.get("replay_metadata", {})) if bundle.get(
-                "replay_metadata") else None,
-        )
-
     def _load_phase3a_runtime_run_context(
         self,
         run_dir: Path,
@@ -8344,13 +7904,6 @@ class NidsAgentCli:
             semantic_extraction_run=self._load_optional_component_context(
                 str(batch_ledger_payload.get("semantic_extraction_run_path", "")),
                 self._load_semantic_extraction_run_context,
-            ),
-            final_batch_auditor_run=self._load_optional_component_context(
-                str(
-                    finalization_summary.get("final_batch_auditor_run_path")
-                    or finalization_payload.get("final_batch_auditor_run_path", "")
-                ),
-                self._load_final_batch_auditor_run_context,
             ),
             replay_metadata=dict(bundle.get("replay_metadata", {})) if bundle.get(
                 "replay_metadata") else None,
@@ -8880,34 +8433,6 @@ class NidsAgentCli:
                 "replay_metadata") else None,
         )
 
-    def _build_final_batch_auditor_run_context(
-        self,
-        bundle: dict[str, Any],
-    ) -> FinalBatchAuditorRunContext:
-        component_run = dict(bundle.get("component_run", {}))
-        if not component_run and bundle.get("artifact_paths", {}).get("component_run_path"):
-            component_run = load_json(
-                bundle["artifact_paths"]["component_run_path"])
-
-        return FinalBatchAuditorRunContext(
-            artifact_paths=dict(bundle.get("artifact_paths", {})),
-            component_run=component_run,
-            final_audit_input=dict(bundle.get("final_audit_input", {})),
-            final_state_summary=dict(bundle.get("final_state_summary", {})),
-            round_history_summary=list(
-                bundle.get("round_history_summary", [])),
-            process_signal_summary=dict(
-                bundle.get("process_signal_summary", {})),
-            prompt_text=str(bundle.get("prompt_text", "")),
-            raw_response_text=str(bundle.get("raw_response_text", "")),
-            debugging_audit_report=dict(
-                bundle.get("debugging_audit_report", {})),
-            validation_report=dict(bundle.get("validation_report", {})),
-            runtime_metrics=dict(bundle.get("runtime_metrics", {})),
-            replay_metadata=dict(bundle.get("replay_metadata", {})) if bundle.get(
-                "replay_metadata") else None,
-        )
-
     def _build_phase3a_runtime_run_context(
         self,
         bundle: dict[str, Any],
@@ -8937,13 +8462,6 @@ class NidsAgentCli:
             semantic_extraction_run=self._load_optional_component_context(
                 str(batch_ledger_payload.get("semantic_extraction_run_path", "")),
                 self._load_semantic_extraction_run_context,
-            ),
-            final_batch_auditor_run=self._load_optional_component_context(
-                str(
-                    finalization_summary.get("final_batch_auditor_run_path")
-                    or finalization_payload.get("final_batch_auditor_run_path", "")
-                ),
-                self._load_final_batch_auditor_run_context,
             ),
             replay_metadata=dict(bundle.get("replay_metadata", {})) if bundle.get(
                 "replay_metadata") else None,
@@ -9009,21 +8527,6 @@ class NidsAgentCli:
     ) -> str:
         lines = [
             "=== CRITIC PROMPT ===",
-            "",
-            run_context.prompt_text,
-            "",
-            "=== RAW RESPONSE ===",
-            "",
-            run_context.raw_response_text,
-        ]
-        return "\n".join(lines).strip()
-
-    def _build_final_batch_auditor_prompt_response_text(
-        self,
-        run_context: FinalBatchAuditorRunContext,
-    ) -> str:
-        lines = [
-            "=== PROMPT ===",
             "",
             run_context.prompt_text,
             "",
@@ -9672,44 +9175,6 @@ class NidsAgentCli:
             )
         )
 
-    def _render_final_batch_auditor_run_review(
-        self,
-        run_context: FinalBatchAuditorRunContext,
-    ) -> None:
-        run_name = Path(
-            run_context.artifact_paths.get("component_run_path", "")
-        ).parent.name or "final_batch_audit_run"
-        summary_pairs = [
-            ("batch_id", str(run_context.component_run.get("batch_id", "unknown"))),
-            ("state_version", str(run_context.component_run.get(
-                "state_version", "unknown"))),
-            ("model", str(run_context.component_run.get("model_name", "unknown"))),
-            ("status", str(run_context.component_run.get("status", "unknown"))),
-            ("validation_ok", str(run_context.component_run.get("validation_ok", False))),
-            ("terminal_gate", str(run_context.component_run.get(
-                "terminal_gate_status", "unknown"))),
-            ("audit_mode", str(run_context.component_run.get(
-                "audit_mode", "authoritative"))),
-            ("traceability_refs", str(
-                run_context.component_run.get("traceability_ref_count", 0))),
-        ]
-        self._render(
-            render_final_batch_auditor_run_review(
-                run_name=run_name,
-                summary_pairs=summary_pairs,
-                artifact_paths=run_context.artifact_paths,
-                options=[
-                    ("1", "Inspect Final Audit Input Summary"),
-                    ("2", "Inspect Debugging Audit Report"),
-                    ("3", "Inspect Validation"),
-                    ("4", "Inspect Prompt / Response"),
-                    ("5", "Inspect Technical Details"),
-                    ("B", "Back"),
-                    ("Q", "Quit"),
-                ],
-            )
-        )
-
     def _render_phase3a_runtime_run_review(
         self,
         run_context: Phase3ARuntimeRunContext,
@@ -9779,7 +9244,6 @@ class NidsAgentCli:
                     ("3", "Browse Hypothesis Ranking Tree"),
                     ("4", "Browse Planner Tree"),
                     ("5", "Browse Router / Worker / Aggregation Tree"),
-                    ("6", "Review Statement / Final Batch Auditor"),
                     ("7", "Review Critic Tree"),
                     ("8", "View Runtime Execution Log"),
                     ("9", "View Structured Runtime Event Stream"),
@@ -10420,18 +9884,6 @@ class NidsAgentCli:
         if choice in {"3", "4", "5", "7"}:
             self._view_phase3a_runtime_rounds_menu(run_context)
             return
-        if choice == "6":
-            if run_context.final_batch_auditor_run is None:
-                self._show_error(
-                    "No Final Batch Auditor artifact is available for this batch runtime run.")
-                return
-            self._review_loaded_component_context(
-                run_context=run_context.final_batch_auditor_run,
-                render_func=self._render_final_batch_auditor_run_review,
-                handle_func=self._handle_final_batch_auditor_review_choice,
-                valid_choices={"1", "2", "3", "4", "5", "B", "Q"},
-            )
-            return
         if choice == "8":
             self._render(
                 render_text_view(
@@ -10684,7 +10136,6 @@ class NidsAgentCli:
                         "synthesis"),
                     critic_model_name=self._render_session_model_name(
                         "critic"),
-                    judge_model_name=self.session_config.judge_model_name,
                     dataset_name=self._get_selected_dataset_label(),
                     trace_enabled=self.session_config.trace_enabled,
                     max_steps=self.session_config.max_steps,
@@ -10693,7 +10144,7 @@ class NidsAgentCli:
             )
 
             choice = self._read_menu_choice(
-                {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "B", "Q"})
+                {"1", "2", "3", "4", "5", "6", "7", "8", "9", "B", "Q"})
             if choice == "B":
                 return "back"
             if choice == "Q":
@@ -10714,15 +10165,12 @@ class NidsAgentCli:
                 self._change_critic_model_name()
                 continue
             if choice == "6":
-                self._change_judge_model_name()
-                continue
-            if choice == "7":
                 self._change_dataset_partition()
                 continue
-            if choice == "8":
+            if choice == "7":
                 self._toggle_trace_enabled()
                 continue
-            if choice == "9":
+            if choice == "8":
                 self._change_max_steps()
                 continue
             self._change_evaluation_window()
@@ -10736,36 +10184,6 @@ class NidsAgentCli:
         if selected is not None:
             self.session_config.critic_model_name = selected
         return "critic"
-
-    def _build_jif_payload_for_judge(self, *, source_choice: str, mode: str) -> tuple[dict[str, Any], str]:
-        if source_choice == "1":
-            default = 1 if mode == "single_run" else self.session_config.evaluation_window
-            run_count = self._prompt_run_count(default=default)
-            if mode == "single_run" and run_count != 1:
-                raise ValueError("single-run mode requires exactly one run")
-            run_paths = [str(path)
-                         for path in self._get_recent_run_paths(run_count)]
-            if len(run_paths) != run_count:
-                raise ValueError(
-                    f"requested {run_count} run(s), but only {len(run_paths)} are available")
-            return export_jif(run_paths=run_paths, latest=len(run_paths)), f"latest {len(run_paths)} run(s)"
-
-        if source_choice == "2":
-            run_paths = self._read_comma_separated_paths(
-                "Enter run log JSON path(s) for the judge."
-            )
-            if mode == "single_run" and len(run_paths) != 1:
-                raise ValueError(
-                    "single-run mode requires exactly one run path")
-            return export_jif(run_paths=run_paths, latest=len(run_paths)), f"explicit run paths ({len(run_paths)})"
-
-        jif_paths = self._read_comma_separated_paths(
-            "Enter existing JIF JSON path(s) for the judge."
-        )
-        if mode == "single_run" and len(jif_paths) != 1:
-            raise ValueError("single-run mode requires exactly one JIF file")
-        payloads = load_jif_payloads(jif_paths)
-        return merge_jif_payloads(payloads), f"existing JIF file(s) ({len(jif_paths)})"
 
     def _prompt_run_count(self, default: int = 1) -> int:
         self._clear_screen()
@@ -10865,17 +10283,6 @@ class NidsAgentCli:
         self.session_config.model_name = selected_model
         self._show_info(
             f"Session model updated to: {self.session_config.model_name}")
-
-    def _change_judge_model_name(self) -> None:
-        selected_model = self._select_model_name(
-            current_name=self.session_config.judge_model_name,
-            custom_label="judge model",
-        )
-        if selected_model is None:
-            return
-        self.session_config.judge_model_name = selected_model
-        self._show_info(
-            f"Judge model updated to: {self.session_config.judge_model_name}")
 
     def _change_planning_model_name(self) -> None:
         selected_model = self._select_model_name(

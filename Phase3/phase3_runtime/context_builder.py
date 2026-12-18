@@ -259,6 +259,9 @@ def build_round_snapshot(
     }
 
 
+from state_manager.contracts import TERMINAL_HYPOTHESIS_STATUSES
+
+
 def build_round_ranking_state(
     canonical_batch_state: CanonicalBatchState | dict[str, Any],
     *,
@@ -267,11 +270,21 @@ def build_round_ranking_state(
     critic_guidance: list[str] | None = None,
 ) -> dict[str, Any]:
     state = _load_canonical_batch_state(canonical_batch_state)
+    has_open = any(
+        h.status not in TERMINAL_HYPOTHESIS_STATUSES
+        for h in state.interpretive_hypotheses
+        if h.hypothesis_id
+    )
     hypothesis_state_refs = [
         {
             "hypothesis_id": hypothesis.hypothesis_id,
             "state_notes": [
                 f"status={hypothesis.status}",
+                *(
+                    ["closure_state=terminal_deprioritize_unless_reopened"]
+                    if hypothesis.status in TERMINAL_HYPOTHESIS_STATUSES
+                    else ["closure_state=open_for_investigation"]
+                ),
                 f"summary={hypothesis.summary}",
                 f"revision_count={hypothesis.revision_count}",
                 f"last_updated_round={hypothesis.last_updated_round or 'initialization'}",
@@ -283,16 +296,19 @@ def build_round_ranking_state(
         for hypothesis in state.interpretive_hypotheses
         if hypothesis.hypothesis_id
     ]
+    round_constraints = [
+        f"selection_budget={selection_budget}",
+        "allocation_only",
+        "preserve_deferred_hypotheses",
+        f"round_start_state_version={state.state_version}",
+    ]
+    if has_open:
+        round_constraints.append("prioritize_open_non_terminal_hypotheses")
     ranking_state = build_ranking_state_min(
         round_id=round_id,
         selection_budget=selection_budget,
         hypothesis_state_refs=hypothesis_state_refs,
-        round_constraints=[
-            f"selection_budget={selection_budget}",
-            "allocation_only",
-            "preserve_deferred_hypotheses",
-            f"round_start_state_version={state.state_version}",
-        ],
+        round_constraints=round_constraints,
     )
     if critic_guidance is not None:
         ranking_state["critic_guidance"] = list(critic_guidance)

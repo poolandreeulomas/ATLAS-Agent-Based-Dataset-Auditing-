@@ -1,0 +1,5 @@
+UNSW-NB15 is a hybrid network-flow IDS benchmark combining real modern normal traffic with synthetic attack traffic generated via IXIA PerfectStorm across nine attack families (Generic, Exploits, Fuzzers, DoS, Reconnaissance, Analysis, Backdoor, Shellcode, and Worms).
+
+Do not assume that high single-feature separability, TTL/state concentration, or protocol/service skew reflects genuine generalizable attack behavior; verify whether patterns arise from synthetic generator artifacts, duplicate records, or feature redundancy.
+
+Prioritize discriminating evidence around TTL/state shortcuts, protocol/service concentration, duplicate-group composition, pairwise feature redundancy, and attack-family stratification where available.

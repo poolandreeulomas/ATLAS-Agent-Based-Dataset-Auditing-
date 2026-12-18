@@ -171,6 +171,8 @@ def build_final_batch_report_prompt(
     researcher_audit_context: dict[str, Any],
     investigated_findings: list[dict[str, Any]],
     additional_findings: list[dict[str, Any]],
+    verified_metrics_digest: dict[str, Any] | None = None,
+    structural_context: dict[str, Any] | None = None,
 ) -> str:
     """Build the complete report generation prompt.
 
@@ -189,42 +191,10 @@ def build_final_batch_report_prompt(
 
     # Section 1: Mission
     sections.append(
-        "=== CRITICAL OUTPUT COMPLIANCE REQUIREMENT ===\n"
-        "\n"
-        "THE OUTPUT CONTRACT IS THE HIGHEST PRIORITY REQUIREMENT IN THIS PROMPT.\n"
-        "\n"
-        "BEFORE RETURNING ANY RESPONSE:\n"
-        "\n"
-        "1. VERIFY THAT THE RESPONSE EXACTLY MATCHES THE REQUIRED OUTPUT SCHEMA.\n"
-        "2. VERIFY THAT NO REQUIRED FIELD IS MISSING.\n"
-        "3. VERIFY THAT NO EXTRA FIELD IS PRESENT.\n"
-        "4. VERIFY THAT ALL ENUM VALUES ARE VALID.\n"
-        "5. VERIFY THAT ALL REQUIRED LISTS ARE PRESENT AND CORRECTLY TYPED.\n"
-        "6. IF ANY PART OF THE RESPONSE WOULD VIOLATE THE OUTPUT CONTRACT, REVISE THE RESPONSE BEFORE RETURNING IT.\n"
-        "\n"
-        "OUTPUT CONTRACT COMPLIANCE TAKES PRIORITY OVER REASONING COMPLETENESS.\n"
-        "\n"
-        "DO NOT RETURN AN APPROXIMATE RESPONSE.\n"
-        "DO NOT RETURN A PARTIALLY VALID RESPONSE.\n"
-        "DO NOT RETURN ADDITIONAL EXPLANATIONS.\n"
-        "DO NOT RETURN MARKDOWN.\n"
-        "DO NOT RETURN CODE FENCES.\n"
-        "\n"
-        "DO NOT INFER PERMITTED OUTPUTS.\n"
-        "DO NOT GENERALIZE THE SCHEMA.\n"
-        "ONLY EMIT FIELDS AND VALUES EXPLICITLY ALLOWED.\n"
-        "\n"
-        "FINAL CHECK:\n"
-        "\n"
-        "IMMEDIATELY BEFORE PRODUCING THE RESPONSE,\n"
-        "PERFORM A SELF-CHECK AGAINST THE OUTPUT RULES.\n"
-        "\n"
-        "IF THE RESPONSE DOES NOT SATISFY EVERY OUTPUT RULE,\n"
-        "REWRITE IT BEFORE RETURNING IT.\n"
-        "\n"
-        "OUTPUT VALIDITY IS MORE IMPORTANT THAN ANALYSIS QUALITY.\n"
-        "\n"
-        "RETURN ONLY A FULLY VALID OUTPUT OBJECT.\n"
+        "=== OUTPUT COMPLIANCE REQUIREMENT ===\n"
+        "Return ONLY the complete Markdown audit report starting directly with the report title.\n"
+        "Do NOT wrap the response in code fences or JSON.\n"
+        "Follow every required section and grounding rule below.\n"
         "\n"
         "MISSION:\n"
         "You are the Final Partition Audit Report Generator.\n"
@@ -381,6 +351,28 @@ def build_final_batch_report_prompt(
             "Note this in the report."
         )
 
+    # Structural Context (regions + supporting patterns from initial extraction)
+    if isinstance(structural_context, dict) and structural_context.get("structural_regions"):
+        regions_lines = "\n".join(f"- {r}" for r in structural_context["structural_regions"][:8])
+        sections.append(
+            f"STRUCTURAL SUBSTRATE OVERVIEW:\n{regions_lines}"
+        )
+
+    # Verified Quantitative Evidence Digest (end-to-end numerical grounding)
+    if verified_metrics_digest:
+        sections.append(
+            f"VERIFIED QUANTITATIVE EVIDENCE DIGEST (exact deterministic measurements from this batch):\n"
+            f"{_json_block(verified_metrics_digest)}\n"
+            f"\n"
+            f"Use these verified quantitative measurements (class_support, duplicate rates/groups/conflicts,\n"
+            f"auxiliary_class_distribution, auxiliary_categorical_concentration, decoded top_values per class,\n"
+            f"raw vs deduplicated shortcut scores, subgroup attack rates, conditional deltas, and row-order clustering\n"
+            f"metrics) to ground the narrative with concrete figures. BEFORE stating that per-value supports,\n"
+            f"dominant values, or auxiliary category breakdowns are unavailable, check this digest and cite\n"
+            f"any concrete top_values / auxiliary_categorical_concentration entries present here.\n"
+            f"Never expose raw internal call IDs or tool function names in the prose."
+        )
+
     # Grounding Rules
     sections.append(
         "GROUNDING RULES:\n"
@@ -527,42 +519,9 @@ def build_merge_prompt(
 
     # Section 1: Mission
     sections.append(
-        "=== CRITICAL OUTPUT COMPLIANCE REQUIREMENT ===\n"
-        "\n"
-        "THE OUTPUT CONTRACT IS THE HIGHEST PRIORITY REQUIREMENT IN THIS PROMPT.\n"
-        "\n"
-        "BEFORE RETURNING ANY RESPONSE:\n"
-        "\n"
-        "1. VERIFY THAT THE RESPONSE EXACTLY MATCHES THE REQUIRED OUTPUT SCHEMA.\n"
-        "2. VERIFY THAT NO REQUIRED FIELD IS MISSING.\n"
-        "3. VERIFY THAT NO EXTRA FIELD IS PRESENT.\n"
-        "4. VERIFY THAT ALL ENUM VALUES ARE VALID.\n"
-        "5. VERIFY THAT ALL REQUIRED LISTS ARE PRESENT AND CORRECTLY TYPED.\n"
-        "6. IF ANY PART OF THE RESPONSE WOULD VIOLATE THE OUTPUT CONTRACT, REVISE THE RESPONSE BEFORE RETURNING IT.\n"
-        "\n"
-        "OUTPUT CONTRACT COMPLIANCE TAKES PRIORITY OVER REASONING COMPLETENESS.\n"
-        "\n"
-        "DO NOT RETURN AN APPROXIMATE RESPONSE.\n"
-        "DO NOT RETURN A PARTIALLY VALID RESPONSE.\n"
-        "DO NOT RETURN ADDITIONAL EXPLANATIONS.\n"
-        "DO NOT RETURN MARKDOWN.\n"
-        "DO NOT RETURN CODE FENCES.\n"
-        "\n"
-        "DO NOT INFER PERMITTED OUTPUTS.\n"
-        "DO NOT GENERALIZE THE SCHEMA.\n"
-        "ONLY EMIT FIELDS AND VALUES EXPLICITLY ALLOWED.\n"
-        "\n"
-        "FINAL CHECK:\n"
-        "\n"
-        "IMMEDIATELY BEFORE PRODUCING THE RESPONSE,\n"
-        "PERFORM A SELF-CHECK AGAINST THE OUTPUT RULES.\n"
-        "\n"
-        "IF THE RESPONSE DOES NOT SATISFY EVERY OUTPUT RULE,\n"
-        "REWRITE IT BEFORE RETURNING IT.\n"
-        "\n"
-        "OUTPUT VALIDITY IS MORE IMPORTANT THAN ANALYSIS QUALITY.\n"
-        "\n"
-        "RETURN ONLY A FULLY VALID OUTPUT OBJECT.\n"
+        "=== OUTPUT COMPLIANCE REQUIREMENT ===\n"
+        "Return ONLY one valid JSON object matching the OUTPUT SCHEMA below.\n"
+        "Do NOT wrap the response in Markdown or code fences. No extra fields.\n"
         "\n"
         "MISSION:\n"
         "You are the Dataset Merger.\n"

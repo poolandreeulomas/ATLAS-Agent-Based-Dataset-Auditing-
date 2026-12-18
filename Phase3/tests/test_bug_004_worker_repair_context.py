@@ -70,11 +70,9 @@ def test_bug_004_result_repair_prompt_includes_prior_response_and_valid_evidence
     dataset_path = _write_dataset(tmp_path)
     seen_prompts: list[str] = []
     bad_ref = "task_001_dependency_source_analysis_step_04_call_01"
-    valid_ref = "task_001_dependency_source_analysis_step_03"
+    valid_ref = "task_001_dependency_source_analysis_step_01"
     responses = iter(
         [
-            json.dumps({"decision": "continue", "reasoning": "Initial pass."}),
-            json.dumps({"decision": "continue", "reasoning": "Plan relation check."}),
             json.dumps(
                 {
                     "decision": "action",
@@ -89,7 +87,7 @@ def test_bug_004_result_repair_prompt_includes_prior_response_and_valid_evidence
                     ],
                 }
             ),
-            # Attempt 0 at step 4 (final_synthesis): hallucinates non-existent ref
+            # Attempt 0 at step 2: hallucinates non-existent ref
             json.dumps(
                 {
                     "decision": "finish",
@@ -139,10 +137,10 @@ def test_bug_004_result_repair_prompt_includes_prior_response_and_valid_evidence
     )
 
     assert bundle["component_run"]["status"] == "ok"
-    assert len(seen_prompts) == 5
+    assert len(seen_prompts) == 3
 
-    attempt_0_prompt = seen_prompts[3]
-    attempt_1_prompt = seen_prompts[4]
+    attempt_0_prompt = seen_prompts[1]
+    attempt_1_prompt = seen_prompts[2]
 
     # First-attempt prompt remains free of repair sections
     assert "REPAIR_NOTE:" not in attempt_0_prompt
@@ -165,8 +163,6 @@ def test_bug_004_step_repair_prompt_includes_prior_invalid_response(tmp_path: Pa
     seen_prompts: list[str] = []
     responses = iter(
         [
-            json.dumps({"decision": "continue", "reasoning": "Initial pass."}),
-            json.dumps({"decision": "continue", "reasoning": "Plan check."}),
             # Invalid action_class triggers step_repair
             json.dumps(
                 {
@@ -204,7 +200,7 @@ def test_bug_004_step_repair_prompt_includes_prior_invalid_response(tmp_path: Pa
                         "hypothesis_id": "hyp_002_strong_dependency_pairs",
                         "status": "completed",
                         "findings": ["Correlation confirmed."],
-                        "evidence_refs": ["task_001_dependency_source_analysis_step_03"],
+                        "evidence_refs": ["task_001_dependency_source_analysis_step_01"],
                         "contradictions": [],
                         "limitations": ["Single pair verified."],
                     },
@@ -228,7 +224,7 @@ def test_bug_004_step_repair_prompt_includes_prior_invalid_response(tmp_path: Pa
     )
 
     assert bundle["component_run"]["status"] == "ok"
-    repair_prompt = seen_prompts[3]
+    repair_prompt = seen_prompts[1]
     assert "PREVIOUS_INVALID_RESPONSE:" in repair_prompt
     assert "Invalid step_repair test action." in repair_prompt.split(
         "PREVIOUS_INVALID_RESPONSE:", 1
@@ -238,9 +234,9 @@ def test_bug_004_step_repair_prompt_includes_prior_invalid_response(tmp_path: Pa
 def test_worker_reconciles_partial_call_suffix_typo_after_retry_exhausted(tmp_path: Path):
     """If LLM repeats a call-ID typo alongside valid refs after retry, resolve it deterministically."""
     dataset_path = _write_dataset(tmp_path)
-    valid_ref_1 = "task_001_dependency_source_analysis_step_03_call_01"
-    valid_ref_2 = "task_001_dependency_source_analysis_step_03_call_02"
-    typo_ref = "task_001_03_call_02"  # dropped '_dependency_source_analysis_step_'
+    valid_ref_1 = "task_001_dependency_source_analysis_step_01_call_01"
+    valid_ref_2 = "task_001_dependency_source_analysis_step_01_call_02"
+    typo_ref = "task_001_01_call_02"  # dropped '_dependency_source_analysis_step_'
     bad_synth = json.dumps(
         {
             "decision": "finish",
@@ -258,8 +254,6 @@ def test_worker_reconciles_partial_call_suffix_typo_after_retry_exhausted(tmp_pa
     )
     responses = iter(
         [
-            json.dumps({"decision": "continue", "reasoning": "Initial pass."}),
-            json.dumps({"decision": "continue", "reasoning": "Plan relation check."}),
             json.dumps(
                 {
                     "decision": "action",

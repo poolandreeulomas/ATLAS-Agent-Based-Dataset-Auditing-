@@ -101,6 +101,38 @@ def feature_relation(
             row_identical = bool(np.all(eq_mask))
             max_abs_diff = float(np.max(np.abs(v1 - v2)))
 
+        # Per-class correlation (classes with >= 20 valid pairs, top 10 classes by frequency)
+        per_class_correlation: dict[str, float] = {}
+        if cfg.label_column in df.columns:
+            top_classes = (
+                df[cfg.label_column].value_counts(dropna=True).head(10).index.tolist()
+            )
+            for cls_val in top_classes:
+                cls_mask = valid_mask & (df[cfg.label_column] == cls_val)
+                if int(cls_mask.sum()) < 20:
+                    continue
+                c1 = s1.loc[cls_mask].to_numpy(dtype=float)
+                c2 = s2.loc[cls_mask].to_numpy(dtype=float)
+                if float(np.std(c1)) > 0.0 and float(np.std(c2)) > 0.0:
+                    r_cls = float(np.corrcoef(c1, c2)[0, 1])
+                    if np.isfinite(r_cls):
+                        per_class_correlation[str(cls_val)] = round(r_cls, 6)
+
+        # Deduplicated correlation (on unique exact rows)
+        dedup_correlation: float | None = None
+        duplicate_mask = get_or_cache(
+            df, "duplication_analysis::mask", lambda: df.duplicated()
+        )
+        if bool(duplicate_mask.any()):
+            dedup_mask = valid_mask & (~duplicate_mask)
+            if int(dedup_mask.sum()) >= 3:
+                d1 = s1.loc[dedup_mask].to_numpy(dtype=float)
+                d2 = s2.loc[dedup_mask].to_numpy(dtype=float)
+                if float(np.std(d1)) > 0.0 and float(np.std(d2)) > 0.0:
+                    r_dedup = float(np.corrcoef(d1, d2)[0, 1])
+                    if np.isfinite(r_dedup):
+                        dedup_correlation = round(r_dedup, 6)
+
         signals: list[str] = []
         if abs(corr_value) >= 0.95:
             signals.append("high_redundancy")
@@ -108,6 +140,12 @@ def feature_relation(
             signals.append("row_identical_pair")
         elif abs(corr_value) >= 0.999 and row_identical is False:
             signals.append("exact_linear_non_identical")
+        if len(per_class_correlation) >= 2:
+            cls_vals = list(per_class_correlation.values())
+            if (max(cls_vals) - min(cls_vals)) >= 0.4:
+                signals.append("class_specific_dependency")
+        if dedup_correlation is not None and abs(corr_value - dedup_correlation) >= 0.15:
+            signals.append("duplication_inflated_correlation")
 
         metrics: dict[str, Any] = {"correlation": corr_value}
         if row_equal_ratio is not None:
@@ -116,6 +154,10 @@ def feature_relation(
             metrics["row_identical"] = row_identical
         if max_abs_diff is not None:
             metrics["max_abs_diff"] = max_abs_diff
+        if per_class_correlation:
+            metrics["per_class_correlation"] = per_class_correlation
+        if dedup_correlation is not None:
+            metrics["dedup_correlation"] = dedup_correlation
 
         pair_name = "|".join(sorted([feature_name, partner]))
         return build_success_result(

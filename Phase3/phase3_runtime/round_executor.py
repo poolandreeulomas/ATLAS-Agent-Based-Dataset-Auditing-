@@ -15,6 +15,7 @@ from hypothesis_ranking.runner import run_hypothesis_ranking
 from investigation_analysis.runner import run_investigation_analysis
 from planner.context_resolver import resolve_selected_hypothesis_context
 from planner.runner import run_planner
+from phase3_runtime.batch_evidence_store import BatchEvidenceStore
 from phase3_runtime.inter_hypothesis_aggregation import run_inter_hypothesis_aggregation
 from phase3_runtime.context_builder import (
     DEFAULT_SELECTION_BUDGET,
@@ -208,6 +209,7 @@ def _await_workers_and_run_aggregation(
     caller_mode: str,
     planner_strategy: dict[str, Any] | None = None,
     worker_tasks: list[dict[str, Any]] | None = None,
+    batch_evidence_store: Any | None = None,
 ) -> dict[str, Any]:
     worker_bundles: list[dict[str, Any]] = []
     worker_results: list[dict[str, Any]] = []
@@ -241,17 +243,19 @@ def _await_workers_and_run_aggregation(
         hypothesis_id=hypothesis_id,
         worker_results=worker_results,
     )
-    aggregation_bundle = run_aggregation(
-        worker_result_set,
-        expected_task_ids=task_ids,
-        source_run_dirs=source_run_dirs,
-        planner_strategy=planner_strategy,
-        worker_tasks=worker_tasks,
-        llm_callable=_llm_callable_for(llm_callables, "aggregation"),
-        model_name=model_name,
-        temperature=temperature,
-        caller_mode=caller_mode,
-    )
+    aggregation_kwargs: dict[str, Any] = {
+        "expected_task_ids": task_ids,
+        "source_run_dirs": source_run_dirs,
+        "planner_strategy": planner_strategy,
+        "worker_tasks": worker_tasks,
+        "llm_callable": _llm_callable_for(llm_callables, "aggregation"),
+        "model_name": model_name,
+        "temperature": temperature,
+        "caller_mode": caller_mode,
+    }
+    if batch_evidence_store is not None:
+        aggregation_kwargs["batch_evidence_store"] = batch_evidence_store
+    aggregation_bundle = run_aggregation(worker_result_set, **aggregation_kwargs)
     _require_component_ok(
         "aggregation",
         aggregation_bundle,
@@ -268,6 +272,30 @@ def _await_workers_and_run_aggregation(
     }
 
 
+def _build_prior_round_histories(
+    prior_round_manifests: list[RoundManifest | dict[str, Any]] | None,
+) -> list[dict[str, Any]]:
+    """Extract compact selection and state-version records from prior round manifests."""
+    histories: list[dict[str, Any]] = []
+    for item in prior_round_manifests or []:
+        get_field = item.get if isinstance(item, dict) else lambda key: getattr(item, key, None)
+        round_id = str(get_field("round_id") or "").strip()
+        if not round_id:
+            continue
+        selected = list(get_field("selected_hypothesis_ids") or [])
+        deferred = list(get_field("deferred_hypothesis_ids") or [])
+        histories.append(
+            {
+                "round_id": round_id,
+                "selected_hypothesis_ids": selected,
+                "candidate_hypothesis_ids": list(dict.fromkeys([*selected, *deferred])),
+                "state_version_start": int(get_field("start_state_version") or 0),
+                "state_version_end": int(get_field("end_state_version") or 0),
+            }
+        )
+    return histories
+
+
 def execute_round(
     *,
     batch_id: str,
@@ -282,7 +310,7 @@ def execute_round(
     model_name: str,
     temperature: float,
     selection_budget: int = DEFAULT_SELECTION_BUDGET,
-    max_worker_steps: int = 8,
+    max_worker_steps: int = 10,
     max_worker_retries: int = 1,
     max_tasks_per_hypothesis: int = 4,
     max_concurrent_workers: int | None = None,
@@ -294,6 +322,10 @@ def execute_round(
     caller_mode: str = "phase3a_runtime",
     analysis_mode: str = "initial",
     previous_round_manifest: RoundManifest | dict[str, Any] | None = None,
+    prior_round_manifests: list[RoundManifest | dict[str, Any]] | None = None,
+    shared_runtime_dataset: dict[str, Any] | None = None,
+    batch_evidence_store: BatchEvidenceStore | None = None,
+    worker_step_protocol: str = "adaptive",
 ) -> dict[str, Any]:
     round_start_time = perf_counter()
     phase_start("round", batch_id=batch_id, round_id=round_id)
@@ -481,6 +513,19 @@ def execute_round(
                 max_worker_retries=max_worker_retries,
                 max_tasks_per_hypothesis=max_tasks_per_hypothesis,
             )
+            if batch_evidence_store is not None:
+                scoped_feats = {
+                    feat
+                    for feats in (router_context_min.get("substrate_ref_features") or {}).values()
+                    for feat in (feats if isinstance(feats, list) else [])
+                    if isinstance(feat, str) and feat.strip()
+                }
+                already_verified = batch_evidence_store.project_for_router(
+                    target_features=scoped_feats,
+                    max_chars=1000,
+                )
+                if already_verified:
+                    router_context_min["already_verified_pairs"] = already_verified
             router_bundle = run_router(
                 planner_strategy,
                 router_context_min,
@@ -556,6 +601,19 @@ def execute_round(
                 max_worker_retries=max_worker_retries,
                 max_tasks_per_hypothesis=max_tasks_per_hypothesis,
             )
+            if batch_evidence_store is not None:
+                scoped_feats = {
+                    feat
+                    for feats in (router_context_min.get("substrate_ref_features") or {}).values()
+                    for feat in (feats if isinstance(feats, list) else [])
+                    if isinstance(feat, str) and feat.strip()
+                }
+                already_verified = batch_evidence_store.project_for_router(
+                    target_features=scoped_feats,
+                    max_chars=1000,
+                )
+                if already_verified:
+                    router_context_min["already_verified_pairs"] = already_verified
             router_bundle = run_router(
                 planner_strategy,
                 router_context_min,
@@ -634,6 +692,9 @@ def execute_round(
                     temperature=temperature,
                     caller_mode=caller_mode,
                     investigation_memory=investigation_memory,
+                    step_protocol=worker_step_protocol,
+                    shared_runtime_dataset=shared_runtime_dataset,
+                    batch_evidence_store=batch_evidence_store,
                 )
                 worker_futures.append(worker_future)
 
@@ -650,6 +711,7 @@ def execute_round(
                 caller_mode=caller_mode,
                 planner_strategy=planner_strategy,
                 worker_tasks=worker_tasks,
+                batch_evidence_store=batch_evidence_store,
             )
 
         barrier_status(
@@ -846,6 +908,12 @@ def execute_round(
             temperature=temperature,
             caller_mode=caller_mode,
             is_final_round=is_final_round,
+            prior_state=canonical_batch_state,
+            prior_round_histories=_build_prior_round_histories(
+                prior_round_manifests
+                if prior_round_manifests is not None
+                else ([previous_round_manifest] if previous_round_manifest is not None else [])
+            ),
             round_component_bundles={
                 "semantic_extraction": semantic_bundle,
                 "investigation_analysis": analysis_bundle,

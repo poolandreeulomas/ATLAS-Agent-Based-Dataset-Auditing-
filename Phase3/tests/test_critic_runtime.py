@@ -286,3 +286,144 @@ def test_run_critic_warns_on_long_fields_and_extra_observations(tmp_path: Path):
     assert any("exceeds recommended 3 items" in m for m in messages)
     assert any("rationale exceeds recommended" in m for m in messages)
     assert any("prompt_snippet exceeds recommended" in m for m in messages)
+
+
+def test_run_critic_computes_multi_round_history_deltas_and_coverage(tmp_path: Path):
+    prior_state = {
+        "batch_id": "batch-001",
+        "state_version": 2,
+        "structural_substrate": _build_initial_state()["structural_substrate"],
+        "interpretive_hypotheses": [
+            {
+                "hypothesis_id": "hyp-1",
+                "summary": "Initial hyp-1 summary.",
+                "status": "active",
+                "evidence_refs": ["region-e1"],
+                "open_gaps": ["gap-a", "gap-b"],
+                "preserved_contradictions": [],
+                "merged_findings": ["finding-1"],
+                "update_focus": "round 1 focus",
+                "last_updated_round": "round-001",
+                "revision_count": 1,
+            },
+            {
+                "hypothesis_id": "hyp-2",
+                "summary": "Untouched hyp-2 summary.",
+                "status": "unresolved",
+                "evidence_refs": ["region-e1"],
+                "open_gaps": ["gap-c"],
+                "preserved_contradictions": [],
+                "merged_findings": [],
+                "update_focus": "",
+                "last_updated_round": "",
+                "revision_count": 0,
+            },
+        ],
+        "revision_log": [],
+    }
+    updated_state = {
+        "batch_id": "batch-001",
+        "state_version": 4,
+        "structural_substrate": prior_state["structural_substrate"],
+        "interpretive_hypotheses": [
+            {
+                **prior_state["interpretive_hypotheses"][0],
+                "open_gaps": ["gap-b", "gap-new"],
+                "merged_findings": ["finding-1", "finding-2", "finding-3"],
+                "last_updated_round": "round-002",
+                "revision_count": 2,
+            },
+            prior_state["interpretive_hypotheses"][1],
+        ],
+        "revision_log": [],
+    }
+    state_manager_bundle = {
+        "component_run": {
+            "component": "state_manager",
+            "batch_id": "batch-001",
+            "round_id": "round-002",
+            "hypothesis_id": "hyp-1",
+            "status": "ok",
+            "validation_ok": True,
+            "state_committed": True,
+            "previous_state_version": 3,
+            "new_state_version": 4,
+            "component_run_path": str(tmp_path / "sm" / "component_run.json"),
+        },
+        "state_manager_context": {
+            "target_hypothesis": updated_state["interpretive_hypotheses"][0],
+        },
+        "aggregation_handoff": {"batch_id": "batch-001", "round_id": "round-002", "hypothesis_id": "hyp-1"},
+        "state_update_result": {"applied_updates": [{"field": "open_gaps", "reason": "Resolved gap-a."}], "remaining_open_gaps": ["gap-b", "gap-new"]},
+        "updated_batch_state": updated_state,
+        "artifact_paths": {"component_run_path": str(tmp_path / "sm" / "component_run.json")},
+    }
+    round_component_bundles = {
+        "hypothesis_ranking": {
+            "candidate_hypotheses": {"candidate_hypotheses": [{"hypothesis_id": "hyp-1"}, {"hypothesis_id": "hyp-2"}]},
+            "parsed_output": {"selected_hypothesis_ids": ["hyp-1"]},
+        },
+        "planner": {},
+        "worker": [
+            {
+                "component_run": {"task_id": "hyp-1-t1", "status": "ok", "result_committed": True},
+                "runtime_metrics": {"tool_event_count": 2, "failure_event_count": 0, "termination_cause": "model_finish"},
+                "tool_events": [
+                    {"tool_name": "distribution_analysis", "action": {"feature_name": "src_bytes"}},
+                    {"tool_name": "distribution_analysis", "action": {"feature_name": "src_bytes"}},
+                ],
+            }
+        ],
+    }
+    response = {
+        "batch_id": "batch-001",
+        "round_id": "round-002",
+        "critic_observations": [
+            {
+                "observation_id": "obs_rot_001",
+                "observation_type": "underexplored_hypothesis",
+                "target_module": "hypothesis_ranking",
+                "priority": "high",
+                "hypothesis_ids": ["hyp-2"],
+                "rationale": "hyp-1 ran twice while hyp-2 stayed unselected across both rounds.",
+                "guidance": "Rotate budget toward hyp-2 next round.",
+                "prompt_snippet": "Allocate a slot to never-selected hyp-2 next round.",
+            }
+        ],
+    }
+    bundle = run_critic(
+        state_manager_bundle,
+        llm_callable=lambda prompt_text: json.dumps(response),
+        model_name="gpt-4.1-mini",
+        log_dir=str(tmp_path / "critic_runs"),
+        round_component_bundles=round_component_bundles,
+        prior_state=prior_state,
+        prior_round_histories=[
+            {
+                "round_id": "round-001",
+                "selected_hypothesis_ids": ["hyp-1"],
+                "candidate_hypothesis_ids": ["hyp-1", "hyp-2"],
+                "state_version_start": 1,
+                "state_version_end": 2,
+            }
+        ],
+    )
+
+    assert bundle["component_run"]["status"] == "ok"
+    assert bundle["validation_report"]["input_validation"]["ok"] is True
+    assert [entry["round_id"] for entry in bundle["investigation_history"]] == ["round-001", "round-002"]
+    assert bundle["investigation_history"][1]["state_version_start"] == 2
+    assert bundle["investigation_history"][1]["state_version_end"] == 4
+    assert [entry["round_id"] for entry in bundle["ranking_history"]] == ["round-001", "round-002"]
+
+    outcome = bundle["investigation_outcomes"][0]
+    assert outcome["revision_delta"] == 1
+    assert outcome["new_findings_count"] == 2
+    assert outcome["resolved_gaps_count"] == 1
+
+    assert "ACTIVE_HYPOTHESIS_GAPS:" in bundle["prompt_text"]
+    assert "gap-c" in bundle["prompt_text"]
+    assert "SELECTION_AND_TOOL_COVERAGE:" in bundle["prompt_text"]
+    assert '"hyp-2"' in bundle["prompt_text"]
+    assert "unused_tools" in bundle["prompt_text"]
+    assert "TARGET MODULE RESPONSIBILITIES" in bundle["prompt_text"]

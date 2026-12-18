@@ -11,7 +11,6 @@ import threading
 from typing import Any, Callable
 
 from data.dataset_config import DatasetConfig, infer_dataset_config
-from final_batch_auditor.runner import run_final_batch_auditor
 from final_batch_report.runner import run_final_batch_report
 from final_batch_report.round_runner import run_round_report
 from instrumentation import (
@@ -23,6 +22,7 @@ from instrumentation import (
     unregister_listener,
 )
 from investigation_analysis.runner import run_investigation_analysis
+from phase3_runtime.batch_evidence_store import BatchEvidenceStore
 from phase3_runtime.context_builder import (
     DEFAULT_SELECTION_BUDGET,
     build_initial_analysis_context,
@@ -39,9 +39,15 @@ from phase3_runtime.runtime_artifacts import (
 from semantic_extraction.runner import run_semantic_extraction
 from state.schema import CanonicalBatchState
 from state.store import init_canonical_batch_state
-from utils.openai_response import register_usage_listener, unregister_usage_listener
+from utils.openai_response import (
+    register_usage_listener,
+    unregister_usage_listener,
+    usage_component_scope,
+)
 from utils.run_logging import load_json
 from utils.run_logging import write_json
+from worker.contracts import DEFAULT_MAX_WORKER_STEPS
+from worker.execution_adapter import prepare_worker_dataset
 
 
 ComponentCallableMap = dict[str, Callable[[str], str]]
@@ -93,7 +99,11 @@ def _llm_callable_for(
         return None
     candidate = llm_callables.get(component_name)
     if callable(candidate):
-        return candidate
+        def _scoped(prompt_text: str) -> str:
+            with usage_component_scope(component_name):
+                return candidate(prompt_text)
+
+        return _scoped
     return None
 
 
@@ -108,9 +118,11 @@ class _UsageCollector:
         self._cached_tokens = 0
         self._total_tokens = 0
         self._by_model: dict[str, dict[str, int]] = {}
+        self._by_component: dict[str, dict[str, int]] = {}
 
     def record(self, event: dict[str, Any]) -> None:
         model = str(event.get("model") or "unknown")
+        component = str(event.get("component") or "unknown")
         inp = int(event.get("input_tokens") or 0)
         out = int(event.get("output_tokens") or 0)
         cached = int(event.get("cached_tokens") or 0)
@@ -121,21 +133,22 @@ class _UsageCollector:
             self._output_tokens += out
             self._cached_tokens += cached
             self._total_tokens += tot
-            bucket = self._by_model.setdefault(
-                model,
-                {
-                    "calls": 0,
-                    "input_tokens": 0,
-                    "output_tokens": 0,
-                    "cached_tokens": 0,
-                    "total_tokens": 0,
-                },
-            )
-            bucket["calls"] += 1
-            bucket["input_tokens"] += inp
-            bucket["output_tokens"] += out
-            bucket["cached_tokens"] += cached
-            bucket["total_tokens"] += tot
+            for store, key in ((self._by_model, model), (self._by_component, component)):
+                bucket = store.setdefault(
+                    key,
+                    {
+                        "calls": 0,
+                        "input_tokens": 0,
+                        "output_tokens": 0,
+                        "cached_tokens": 0,
+                        "total_tokens": 0,
+                    },
+                )
+                bucket["calls"] += 1
+                bucket["input_tokens"] += inp
+                bucket["output_tokens"] += out
+                bucket["cached_tokens"] += cached
+                bucket["total_tokens"] += tot
 
     def summary(self) -> dict[str, Any]:
         with self._lock:
@@ -146,6 +159,7 @@ class _UsageCollector:
                 "cached_tokens": self._cached_tokens,
                 "total_tokens": self._total_tokens,
                 "by_model": {k: dict(v) for k, v in self._by_model.items()},
+                "by_component": {k: dict(v) for k, v in self._by_component.items()},
             }
 
 
@@ -217,7 +231,7 @@ def run_phase3a_batch(
     temperature: float = 0.0,
     max_rounds: int = 3,
     selection_budget: int = DEFAULT_SELECTION_BUDGET,
-    max_worker_steps: int = 8,
+    max_worker_steps: int = DEFAULT_MAX_WORKER_STEPS,
     max_worker_retries: int = 1,
     max_tasks_per_hypothesis: int = 4,
     max_concurrent_workers: int | None = None,
@@ -267,12 +281,59 @@ def run_phase3a_batch(
         terminal_log_path=artifact_paths["terminal_log_path"],
     )
     usage_collector = _UsageCollector()
+    batch_evidence_store = BatchEvidenceStore()
     register_listener(trace_recorder.handle_instrumentation_event)
     register_usage_listener(usage_collector.record)
     created_at = datetime.now(UTC).isoformat()
     batch_start_time = perf_counter()
     phase_start("batch", batch_id=normalized_batch_id)
     dataset_cfg = dataset_config or infer_dataset_config(normalized_dataset_path)
+    shared_runtime_dataset: dict[str, Any] | None = None
+    try:
+        shared_runtime_dataset = prepare_worker_dataset(
+            normalized_dataset_path, config=dataset_cfg
+        )
+    except Exception:
+        shared_runtime_dataset = None
+
+    if shared_runtime_dataset is not None and normalized_execution_mode in {
+        "full_batch",
+        "full_round",
+        "cognitive_workers",
+    }:
+        try:
+            from tools.contracts import normalize_legacy_tool_result
+            from tools.registry import run_tool
+
+            for precheck_tool, precheck_action, precheck_call_id in (
+                ("duplication_analysis", "duplication_verification", "precheck_duplication_01"),
+                ("row_order_leakage_analysis", "order_structure_verification", "precheck_row_order_01"),
+            ):
+                raw_out = run_tool(
+                    precheck_tool,
+                    None,
+                    normalized_dataset_path,
+                    config=shared_runtime_dataset.get("config"),
+                    dataset_frame=shared_runtime_dataset.get("dataset_frame"),
+                    valid_numeric_features=shared_runtime_dataset.get("valid_numeric_features"),
+                )
+                norm_res = normalize_legacy_tool_result(
+                    call_id=precheck_call_id,
+                    tool_name=precheck_tool,
+                    legacy_result=raw_out,
+                    evidence_refs=[],
+                )
+                if norm_res.get("status") == "ok":
+                    batch_evidence_store.put(
+                        tool_name=precheck_tool,
+                        action_class=precheck_action,
+                        feature_name="__dataset__",
+                        related_feature_name=None,
+                        call_id=precheck_call_id,
+                        tool_result=norm_res,
+                    )
+        except Exception:
+            pass
     initial_runtime_context = {
         "batch_id": normalized_batch_id,
         "dataset_path": str(normalized_dataset_path),
@@ -305,7 +366,6 @@ def run_phase3a_batch(
     }
     semantic_bundle: dict[str, Any] = {}
     initial_hypothesis_bundle: dict[str, Any] = {}
-    final_batch_auditor_bundle: dict[str, Any] = {}
     round_results: list[dict[str, Any]] = []
     all_aggregation_bundles: list[dict[str, Any]] = []
     all_state_manager_bundles: list[dict[str, Any]] = []
@@ -319,7 +379,7 @@ def run_phase3a_batch(
     runtime_summary: dict[str, Any] = {}
     replay_metadata: dict[str, Any] = {}
     final_state_manager_run_path = ""
-    final_batch_auditor_run_path = ""
+    final_batch_report_run_path = ""
     final_state_version = 0
     final_status = "completed_without_state_commit"
     terminal_reason = (
@@ -432,6 +492,7 @@ def run_phase3a_batch(
 
         current_state = dict(initial_state)
         previous_round_manifest = None
+        prior_round_manifests: list[Any] = []
         terminal_reason = (
             "max_rounds_reached"
             if normalized_execution_mode == "full_batch"
@@ -471,6 +532,12 @@ def run_phase3a_batch(
             }
             if _accepts_kwarg(execute_round, "dataset_config"):
                 round_kwargs["dataset_config"] = dataset_cfg
+            if _accepts_kwarg(execute_round, "prior_round_manifests"):
+                round_kwargs["prior_round_manifests"] = list(prior_round_manifests)
+            if _accepts_kwarg(execute_round, "shared_runtime_dataset"):
+                round_kwargs["shared_runtime_dataset"] = shared_runtime_dataset
+            if _accepts_kwarg(execute_round, "batch_evidence_store"):
+                round_kwargs["batch_evidence_store"] = batch_evidence_store
             round_result = execute_round(**round_kwargs)
             round_manifest = round_result["round_manifest"]
             snapshot_path = artifact_paths["round_manifests_dir"] / \
@@ -492,6 +559,7 @@ def run_phase3a_batch(
             ledger.round_manifests.append(round_manifest)
             round_results.append(round_result)
             previous_round_manifest = round_manifest
+            prior_round_manifests.append(round_manifest)
 
             all_aggregation_bundles.extend(
                 round_result.get("aggregation_bundles", []))
@@ -505,8 +573,65 @@ def run_phase3a_batch(
                 current_state = dict(round_result.get(
                     "updated_batch_state", {}) or current_state)
 
+            if isinstance(current_state, dict):
+                known_cols = [
+                    str(c) for c in (shared_runtime_dataset or {}).get("valid_numeric_features", []) or []
+                ]
+                hyp_blob = json.dumps(
+                    [
+                        {
+                            "summary": h.get("summary", ""),
+                            "merged_findings": h.get("merged_findings", []),
+                        }
+                        for h in (current_state.get("interpretive_hypotheses") or [])
+                        if isinstance(h, dict)
+                    ],
+                    ensure_ascii=False,
+                )
+                priority_feats = {col for col in known_cols if col and col in hyp_blob}
+                ov_min = dict(semantic_inputs.get("overview_summary_min") or {})
+                ov_records = ov_min.get("evidence_records") if isinstance(ov_min.get("evidence_records"), list) else []
+                aux_dist_obs = {
+                    str(r.get("evidence_id") or f"aux_{idx}"): str(r.get("observation_text") or "")
+                    for idx, r in enumerate(ov_records)
+                    if isinstance(r, dict) and r.get("source_name") == "auxiliary_class_distribution" and r.get("observation_text")
+                }
+                aux_cat_obs = [
+                    str(r.get("observation_text") or "")
+                    for r in ov_records
+                    if isinstance(r, dict) and r.get("source_name") == "auxiliary_categorical_concentration" and r.get("observation_text")
+                ]
+                part_cls_summary = (
+                    dict(ov_min.get("partition_class_summary") or {})
+                    if isinstance(ov_min.get("partition_class_summary"), dict)
+                    else None
+                )
+                digest = batch_evidence_store.build_verified_metrics_digest(
+                    priority_features=priority_feats or None,
+                    partition_class_summary=part_cls_summary or None,
+                    auxiliary_class_distribution=aux_dist_obs or None,
+                    auxiliary_categorical_concentration=aux_cat_obs or None,
+                    max_chars=7500,
+                )
+                if digest:
+                    current_state["verified_metrics_digest"] = digest
+
             round_terminal_reason = str(
                 round_result.get("terminal_reason") or "").strip()
+            if (
+                not round_terminal_reason
+                and normalized_execution_mode == "full_batch"
+                and isinstance(current_state, dict)
+            ):
+                from state_manager.contracts import TERMINAL_HYPOTHESIS_STATUSES
+
+                hyps_now = current_state.get("interpretive_hypotheses") or []
+                if hyps_now and all(
+                    isinstance(h, dict)
+                    and str(h.get("status", "")).strip() in TERMINAL_HYPOTHESIS_STATUSES
+                    for h in hyps_now
+                ):
+                    round_terminal_reason = "all_hypotheses_closed"
             completed_components.append(round_id)
             _emit_event(
                 "ROUND_COMPLETE",
@@ -526,41 +651,10 @@ def run_phase3a_batch(
         final_status = "completed_without_state_commit"
 
         if all_state_manager_bundles:
-            current_component = "final_batch_auditor"
             final_state_manager_bundle = all_state_manager_bundles[-1]
             final_state_manager_run_path = _artifact_path(
                 final_state_manager_bundle)
-            final_batch_auditor_bundle = run_final_batch_auditor(
-                final_state_manager_bundle,
-                llm_callable=_llm_callable_for(
-                    llm_callables, "final_batch_auditor"),
-                model_name=model_name,
-                temperature=temperature,
-                caller_mode=caller_mode,
-                is_final_batch=True,
-                batch_component_bundles={
-                    "aggregation": all_aggregation_bundles,
-                    "critic": all_critic_bundles,
-                    "state_manager": all_state_manager_bundles,
-                },
-            )
-            _require_component_ok(
-                "final_batch_auditor",
-                final_batch_auditor_bundle,
-                predicate=lambda payload: bool(
-                    dict(payload.get("component_run", {}) or {}).get(
-                        "report_committed", False)
-                ),
-            )
-            final_batch_auditor_run_path = _artifact_path(
-                final_batch_auditor_bundle)
             final_status = "completed"
-            completed_components.append(current_component)
-            _emit_event(
-                "FINAL_BATCH_AUDITOR_COMPLETE",
-                component_run_path=final_batch_auditor_run_path,
-                status="completed",
-            )
         elif normalized_execution_mode in {"cognitive_only", "cognitive_workers"}:
             final_status = "completed_partial_runtime"
 
@@ -570,7 +664,7 @@ def run_phase3a_batch(
         ledger.finalization = FinalizationRecord(
             terminal_reason=terminal_reason,
             final_state_manager_run_path=final_state_manager_run_path,
-            final_batch_auditor_run_path=final_batch_auditor_run_path,
+            final_batch_report_run_path=final_batch_report_run_path,
             final_state_version=final_state_version,
             final_status=final_status,
         )
@@ -587,7 +681,7 @@ def run_phase3a_batch(
             "execution_mode": normalized_execution_mode,
             "final_state_version": final_state_version,
             "critic_run_count": len(all_critic_bundles),
-            "final_audit_committed": bool(final_batch_auditor_bundle),
+            "final_report_committed": False,
             "status": ledger.status,
             "terminal_reason": terminal_reason,
             "completed_component_count": len(completed_components),
@@ -595,6 +689,7 @@ def run_phase3a_batch(
             "warning_count": len(warnings),
             "error_count": len(errors),
             "api_usage": usage_collector.summary(),
+            "memory_telemetry": batch_evidence_store.telemetry_summary(),
             "schema_version": SCHEMA_VERSION,
         }
         component_run = {
@@ -699,6 +794,11 @@ def run_phase3a_batch(
                     )
                 )
                 if report_path:
+                    final_batch_report_run_path = str(report_path)
+                    ledger.finalization.final_batch_report_run_path = final_batch_report_run_path
+                    finalization_summary = ledger.finalization.to_dict()
+                    runtime_metrics["final_report_committed"] = True
+                    runtime_metrics["api_usage"] = usage_collector.summary()
                     persisted_paths["final_report_path"] = str(report_path)
                     persisted_paths["final_batch_report_run_dir"] = str(
                         final_batch_report_bundle.get("artifact_paths", {}).get(
@@ -719,6 +819,15 @@ def run_phase3a_batch(
                             "final_report_path"
                         ] = str(report_path)
                         write_json(run_manifest_file, man_data)
+                    metrics_file = Path(persisted_paths.get("runtime_metrics_path", ""))
+                    if metrics_file.is_file():
+                        write_json(metrics_file, runtime_metrics)
+                    finalization_file = Path(persisted_paths.get("finalization_summary_path", ""))
+                    if finalization_file.is_file():
+                        write_json(finalization_file, finalization_summary)
+                    ledger_file = Path(persisted_paths.get("batch_ledger_path", ""))
+                    if ledger_file.is_file():
+                        write_json(ledger_file, ledger.to_dict())
                 completed_components.append("final_batch_report")
             except Exception as report_exc:
                 # Report failure must not abort a successful batch
@@ -768,6 +877,7 @@ def run_phase3a_batch(
                     dataset_config=dataset_cfg,
                     round_bundles=latest_round_result,
                     round_manifest_path=str(round_manifest_file) if round_manifest_file.is_file() else None,
+                    batch_evidence_store=batch_evidence_store,
                     llm_callable=round_report_llm_callable,
                     model_name=round_report_model,
                     temperature=temperature,
@@ -810,8 +920,11 @@ def run_phase3a_batch(
             terminal_reason=terminal_reason,
         )
         final_api_usage = usage_collector.summary()
+        memory_telemetry = batch_evidence_store.telemetry_summary()
         runtime_metrics["api_usage"] = final_api_usage
+        runtime_metrics["memory_telemetry"] = memory_telemetry
         runtime_summary["api_usage"] = final_api_usage
+        runtime_summary["memory_telemetry"] = memory_telemetry
         metrics_file = Path(persisted_paths["runtime_metrics_path"])
         if metrics_file.is_file():
             write_json(metrics_file, runtime_metrics)
@@ -831,7 +944,6 @@ def run_phase3a_batch(
             "semantic_extraction_bundle": semantic_bundle,
             "initial_investigation_analysis_bundle": initial_hypothesis_bundle,
             "round_results": round_results,
-            "final_batch_auditor_bundle": final_batch_auditor_bundle,
             "final_batch_report_bundle": final_batch_report_bundle,
             "round_report_bundle": round_report_bundle,
             "finalization_summary": finalization_summary,
@@ -854,7 +966,7 @@ def run_phase3a_batch(
         ledger.finalization = FinalizationRecord(
             terminal_reason="runtime_error",
             final_state_manager_run_path=final_state_manager_run_path,
-            final_batch_auditor_run_path=final_batch_auditor_run_path,
+            final_batch_report_run_path=final_batch_report_run_path,
             final_state_version=final_state_version,
             final_status="failed",
         )
@@ -871,7 +983,7 @@ def run_phase3a_batch(
             "execution_mode": normalized_execution_mode,
             "final_state_version": final_state_version,
             "critic_run_count": len(all_critic_bundles),
-            "final_audit_committed": bool(final_batch_auditor_bundle),
+            "final_report_committed": False,
             "status": ledger.status,
             "terminal_reason": "runtime_error",
             "failed_component": current_component,
@@ -880,6 +992,7 @@ def run_phase3a_batch(
             "warning_count": len(warnings),
             "error_count": len(errors),
             "api_usage": usage_collector.summary(),
+            "memory_telemetry": batch_evidence_store.telemetry_summary(),
             "schema_version": SCHEMA_VERSION,
         }
         component_run = {
@@ -974,7 +1087,6 @@ def run_phase3a_batch(
             "semantic_extraction_bundle": semantic_bundle,
             "initial_investigation_analysis_bundle": initial_hypothesis_bundle,
             "round_results": round_results,
-            "final_batch_auditor_bundle": final_batch_auditor_bundle,
             "finalization_summary": finalization_summary,
             "runtime_metrics": runtime_metrics,
             "runtime_summary": runtime_summary,

@@ -26,6 +26,7 @@ from final_batch_report.input_resolver import (
     load_coverage_data,
     resolve_report_context,
 )
+from final_batch_report.numeric_verifier import verify_report_numeric_fidelity
 from final_batch_report.parser import parse_report, parse_merge_response
 from final_batch_report.prompt_builder import (
     MERGER_PROMPT_VERSION,
@@ -124,6 +125,8 @@ def run_final_batch_report(
     researcher_audit_context = report_context["researcher_audit_context"]
     investigated_findings = report_context["investigated_findings"]
     additional_findings = report_context["additional_findings"]
+    verified_metrics_digest = report_context.get("verified_metrics_digest") or {}
+    structural_context = report_context.get("structural_context") or {}
 
     # Step 2: Build Prompt
     prompt_text = build_final_batch_report_prompt(
@@ -133,6 +136,8 @@ def run_final_batch_report(
         researcher_audit_context=researcher_audit_context,
         investigated_findings=investigated_findings,
         additional_findings=additional_findings,
+        verified_metrics_digest=verified_metrics_digest,
+        structural_context=structural_context,
     )
 
     report_markdown = ""
@@ -167,6 +172,15 @@ def run_final_batch_report(
         state_version=state_version,
     )
 
+    numeric_fidelity = verify_report_numeric_fidelity(
+        report_markdown,
+        verified_metrics_digest,
+        extra_grounded_texts=(
+            list(structural_context.get("structural_regions") or [])
+            + list(structural_context.get("weak_signals") or [])
+        ),
+    )
+
     # Step 3: Build runtime metrics
     runtime_metrics = {
         "request_id": request_id,
@@ -180,6 +194,7 @@ def run_final_batch_report(
         "investigated_findings_count": len(investigated_findings),
         "additional_findings_count": len(additional_findings),
         "report_length_chars": len(report_markdown),
+        "numeric_fidelity": numeric_fidelity,
         "schema_version": SCHEMA_VERSION,
     }
 
@@ -211,11 +226,13 @@ def run_final_batch_report(
         rendered_prompt=prompt_text,
         raw_response=raw_response_text,
         runtime_metrics=runtime_metrics,
+        numeric_fidelity=numeric_fidelity,
     )
 
     return {
         "report_markdown": report_markdown,
         "runtime_metrics": runtime_metrics,
+        "numeric_fidelity": numeric_fidelity,
         "artifact_paths": persisted_paths,
     }
 

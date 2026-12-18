@@ -54,7 +54,6 @@ def test_main_phase3a_batch_routes_to_authoritative_runtime(monkeypatch):
         "aggregation": "gpt-5.4",
         "state_manager": "gpt-5.4",
         "critic": "gpt-5.4",
-        "final_batch_auditor": "gpt-5.4",
         "final_batch_report": "gpt-5.4",
         "round_report": "gpt-5.4",
     }

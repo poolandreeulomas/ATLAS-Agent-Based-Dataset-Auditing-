@@ -1,0 +1,687 @@
+/* ATLAS Modern TUI — Semantic Surface-Role & Attention Hierarchy */
+
+Screen {
+    background: $background;
+    color: $text;
+    layout: vertical;
+}
+
+/* ── Anchored Dark Editorial Chrome (Top & Bottom) ───────────────────────── */
+
+AtlasHeader {
+    dock: top;
+    height: 2;
+    background: $chrome-bg;
+    border-bottom: solid $chrome-border;
+    padding: 0 2;
+    layout: horizontal;
+}
+
+AtlasHeader #header-left {
+    width: 1fr;
+    height: 1;
+    content-align: left middle;
+}
+
+AtlasHeader #header-right {
+    width: auto;
+    height: 1;
+    content-align: right middle;
+}
+
+AtlasFooter {
+    dock: bottom;
+    height: 2;
+    background: $chrome-bg;
+    border-top: solid $chrome-border;
+    padding: 0 2;
+    content-align: left middle;
+}
+
+/* ── Main Centered Scroll Canvas (transparent so screen gradient shines) ── */
+
+.page-scroll {
+    width: 1fr;
+    height: 1fr;
+    background: transparent;
+    padding: 0 3;
+    scrollbar-gutter: stable;
+    scrollbar-size: 1 1;
+    scrollbar-color: $border-outline;
+    scrollbar-color-hover: $primary;
+    scrollbar-background: transparent;
+    align-horizontal: center;
+}
+
+.page-container {
+    width: 1fr;
+    max-width: 90;
+    height: auto;
+    background: transparent;
+    padding: 1 0 0 0;
+}
+
+/* ── Tier 2: Dark Editorial Hero Card (Welcome — delineated outline) ─────── */
+
+.hero-zone {
+    width: 1fr;
+    height: auto;
+    background: $hero-bg;
+    border: solid $hero-border;
+    border-left: thick $domain-run;
+    border-bottom: heavy $border-shadow;
+    padding: 1 3 0 3;
+    margin-bottom: 1;
+}
+
+.hero-logo {
+    height: auto;
+    margin-bottom: 0;
+}
+
+.hero-desc {
+    color: #D6D3D1;
+    margin-top: 0;
+    height: auto;
+}
+
+/* ── Tier 2: Domain-Coded Dark Editorial Sub-Screen Headings ─────────────── */
+
+.page-heading {
+    width: 1fr;
+    height: auto;
+    background: $heading-bg;
+    border-top: solid $hero-border;
+    border-left: thick $domain-run;
+    border-right: solid $hero-border;
+    border-bottom: heavy $border-shadow;
+    padding: 1 2;
+    margin: 0 0 1 0;
+}
+
+.page-heading.domain-run {
+    border-left: thick $domain-run;
+}
+
+.page-heading.domain-safe {
+    border-left: thick $domain-safe;
+}
+
+.page-heading.domain-paper {
+    border-left: thick $domain-paper;
+}
+
+.page-heading.domain-debug {
+    border-left: thick $domain-debug;
+}
+
+.page-heading.domain-config {
+    border-left: thick $domain-config;
+}
+
+.page-eyebrow {
+    color: #FBBF24;
+    text-style: bold;
+    height: 1;
+}
+
+.page-heading.domain-safe .page-eyebrow {
+    color: #4ADE80;
+}
+
+.page-heading.domain-paper .page-eyebrow {
+    color: #A5B4FC;
+}
+
+.page-heading.domain-debug .page-eyebrow {
+    color: #7DD3FC;
+}
+
+.page-heading.domain-config .page-eyebrow {
+    color: #FDBA74;
+}
+
+.page-title {
+    color: $heading-fg;
+    text-style: bold;
+    height: auto;
+}
+
+.page-subtitle {
+    color: $heading-sub;
+    height: auto;
+}
+
+.eyebrow {
+    color: $text-dim;
+    text-style: bold;
+    margin: 1 0 0 0;
+    height: 1;
+}
+
+/* ── Tier 1: Recessed Passive Telemetry Strip (distinct from action cards!) ─ */
+
+SessionStrip {
+    width: 1fr;
+    height: auto;
+    layout: horizontal;
+    background: $recessed-bg;
+    border: solid $recessed-border;
+    padding: 0 1;
+    margin: 0 0 1 0;
+}
+
+.metric-cell {
+    width: 1fr;
+    height: auto;
+    padding: 0 1;
+    border-right: solid $recessed-border;
+}
+
+.metric-cell.last {
+    border-right: none;
+}
+
+/* ── Tier 3: Primary Lifted Interactive ActionList (crisp outline & glow) ─ */
+
+ActionList {
+    background: $card-bg;
+    border: solid $border-outline;
+    border-bottom: heavy $border-shadow;
+    padding: 0;
+    height: auto;
+    margin: 0 0 1 0;
+}
+
+ActionList:focus {
+    border: solid $border-focus;
+    border-bottom: heavy $border-shadow;
+}
+
+ActionList.domain-debug:focus {
+    border: solid $domain-debug;
+    border-bottom: heavy $border-shadow;
+}
+
+ActionList.domain-paper:focus {
+    border: solid $domain-paper;
+    border-bottom: heavy $border-shadow;
+}
+
+ActionList.domain-config:focus {
+    border: solid $domain-config;
+    border-bottom: heavy $border-shadow;
+}
+
+ActionList.domain-safe:focus {
+    border: solid $domain-safe;
+    border-bottom: heavy $border-shadow;
+}
+
+ActionList.borderless {
+    background: transparent;
+    border: none;
+    margin: 0;
+}
+
+ActionList.borderless:focus {
+    border: none;
+}
+
+ActionList > .option-list--option {
+    padding: 1 2 1 1;
+    background: $card-bg;
+    color: $text;
+}
+
+ActionList > .option-list--option-highlighted {
+    background: $row-active-bg;
+    color: $text;
+}
+
+ActionList > .option-list--option-hover {
+    background: $row-hover-bg;
+    color: $text;
+}
+
+ActionList.compact > .option-list--option {
+    padding: 0 2 0 1;
+}
+
+ActionList.borderless > .option-list--option {
+    background: transparent;
+}
+
+ActionList.borderless > .option-list--option-highlighted {
+    background: $row-active-bg;
+}
+
+ActionList.borderless > .option-list--option-hover {
+    background: $row-hover-bg;
+}
+
+ActionList > .option-list--separator {
+    color: $border-outline-soft;
+}
+
+/* ── Two-Pane Layouts with Domain-Tinted Sidebars ────────────────────────── */
+
+.split-layout {
+    width: 1fr;
+    height: 1fr;
+    background: transparent;
+    layout: horizontal;
+}
+
+.sidebar-pane {
+    width: 34;
+    min-width: 24;
+    max-width: 40;
+    height: 1fr;
+    background: $sidebar-bg;
+    border-right: solid $border-outline;
+    padding: 1 1;
+}
+
+.sidebar-pane.domain-paper {
+    background: $sidebar-paper-bg;
+}
+
+.sidebar-pane.domain-safe {
+    background: $sidebar-safe-bg;
+}
+
+.sidebar-pane.compact-side {
+    width: 28;
+    min-width: 22;
+    max-width: 32;
+}
+
+.sidebar-pane.inspector-side {
+    width: 38;
+    min-width: 28;
+    max-width: 44;
+}
+
+.sidebar-title {
+    color: $primary;
+    text-style: bold;
+    padding: 0 1;
+    margin-bottom: 1;
+    height: 1;
+}
+
+.sidebar-pane.domain-paper .sidebar-title {
+    color: $domain-paper;
+}
+
+.sidebar-pane.domain-safe .sidebar-title {
+    color: $domain-safe;
+}
+
+.content-pane {
+    width: 1fr;
+    height: 1fr;
+    background: transparent;
+    padding: 1 3;
+    scrollbar-gutter: stable;
+    scrollbar-size: 1 1;
+    scrollbar-color: $border-outline;
+    scrollbar-color-hover: $primary;
+    scrollbar-background: transparent;
+}
+
+.reading-column {
+    width: 1fr;
+    max-width: 80;
+    height: auto;
+    padding-bottom: 2;
+}
+
+.reading-column.wide {
+    max-width: 116;
+}
+
+/* ── Spacious Editorial Reading Cards (Paper Hub & Run Inspector) ────────── */
+
+.reading-card {
+    width: 1fr;
+    height: auto;
+    background: $card-bg;
+    border: solid $border-outline;
+    border-bottom: heavy $border-shadow;
+    padding: 1 3;
+    margin: 0 0 1 0;
+}
+
+.reading-card.domain-paper {
+    border-left: thick $domain-paper;
+}
+
+.reading-card.domain-safe {
+    border-left: thick $domain-safe;
+}
+
+.reading-card.domain-debug {
+    border-left: thick $domain-debug;
+}
+
+.reading-card.secondary-card {
+    background: $recessed-bg;
+    border: solid $recessed-border;
+    border-bottom: solid $border-outline;
+    padding: 1 3;
+}
+
+.subview-bar {
+    height: 1;
+    width: 1fr;
+    margin-bottom: 1;
+    scrollbar-size: 0 0;
+}
+
+.subview-bar Button {
+    height: 1;
+    min-width: 6;
+    border: none;
+    background: $panel;
+    color: $text;
+    padding: 0 1;
+    margin-right: 1;
+    text-style: none;
+}
+
+.subview-bar Button:hover {
+    background: $row-active-bg;
+    color: $primary;
+    text-style: bold;
+}
+
+.subview-bar Button.primary-pill {
+    background: $primary;
+    color: $pill-primary-fg;
+    text-style: bold;
+}
+
+/* ── Compact 1-Line Pill Toolbar ─────────────────────────────────────────── */
+
+.toolbar-row {
+    height: 1;
+    layout: horizontal;
+    margin-bottom: 1;
+    width: 1fr;
+}
+
+.toolbar-row Button {
+    height: 1;
+    min-width: 8;
+    border: none;
+    background: $panel;
+    color: $text;
+    padding: 0 2;
+    margin-right: 1;
+    text-style: none;
+}
+
+.toolbar-row Button:hover {
+    background: $row-active-bg;
+    color: $primary;
+    text-style: bold;
+}
+
+.toolbar-row Button.primary-pill {
+    background: $primary;
+    color: $pill-primary-fg;
+    text-style: bold;
+}
+
+.toolbar-row Button.primary-pill:hover {
+    background: $secondary;
+}
+
+.toolbar-divider {
+    height: 1;
+    border-top: solid $border-subtle;
+    margin-bottom: 1;
+}
+
+/* ── Tier 1: Recessed Status Pill ────────────────────────────────────────── */
+
+.status-pill {
+    height: auto;
+    padding: 0 2;
+    margin: 0 0 1 0;
+    background: $recessed-bg;
+    color: $text-muted;
+    border-left: thick $primary;
+    border-top: solid $recessed-border;
+    border-right: solid $recessed-border;
+    border-bottom: solid $recessed-border;
+}
+
+.status-pill.domain-paper {
+    border-left: thick $domain-paper;
+}
+
+.status-pill.domain-safe {
+    border-left: thick $domain-safe;
+}
+
+.status-pill.domain-debug {
+    border-left: thick $domain-debug;
+}
+
+/* ── Markdown, Tree & DataTable ──────────────────────────────────────────── */
+
+Markdown {
+    background: transparent;
+    color: $text;
+    margin: 0;
+    padding: 0;
+}
+
+MarkdownH1 {
+    color: $text;
+    text-style: bold;
+    border-bottom: solid $primary;
+    padding-bottom: 0;
+    margin: 0 0 1 0;
+}
+
+MarkdownH2 {
+    color: $primary;
+    text-style: bold;
+    margin: 1 0 0 0;
+}
+
+MarkdownH3 {
+    color: $text;
+    text-style: bold;
+    margin: 1 0 0 0;
+}
+
+MarkdownBlockQuote {
+    background: $recessed-bg;
+    border-left: thick $primary;
+    color: $text-muted;
+    padding: 0 2;
+    margin: 1 0;
+}
+
+MarkdownFence {
+    background: $recessed-bg;
+    border: solid $recessed-border;
+    padding: 0 1;
+    margin: 1 0;
+}
+
+Tree {
+    background: transparent;
+    color: $text-muted;
+    padding: 0;
+    scrollbar-gutter: stable;
+    scrollbar-size: 1 1;
+    scrollbar-color: $border-shadow;
+    scrollbar-background: transparent;
+}
+
+Tree:focus > .tree--cursor {
+    background: $row-active-bg;
+    color: $text;
+    text-style: bold;
+}
+
+Tree > .tree--cursor {
+    background: $row-hover-bg;
+    color: $text;
+}
+
+Tree:hover > .tree--highlight-line {
+    background: $row-hover-bg;
+}
+
+DataTable {
+    background: $card-bg;
+    border: solid $border-outline;
+    border-bottom: heavy $border-shadow;
+    color: $text;
+    height: auto;
+    max-height: 22;
+    margin: 1 0;
+    scrollbar-size: 1 1;
+}
+
+DataTable:focus {
+    border: solid $border-focus;
+    border-bottom: heavy $border-shadow;
+}
+
+DataTable > .datatable--header {
+    background: $recessed-bg;
+    color: $text;
+    text-style: bold;
+}
+
+DataTable > .datatable--cursor {
+    background: $row-active-bg;
+    color: $text;
+    text-style: bold;
+}
+
+DataTable > .datatable--hover {
+    background: $row-hover-bg;
+}
+
+DataTable > .datatable--even-row {
+    background: $card-bg;
+}
+
+DataTable > .datatable--odd-row {
+    background: $surface;
+}
+
+/* ── Modals (Session Config Pickers) ─────────────────────────────────────── */
+
+ModalScreen {
+    align: center middle;
+    background: rgba(0, 0, 0, 0.62);
+}
+
+.modal-card {
+    width: 72;
+    max-width: 90%;
+    height: auto;
+    max-height: 85%;
+    background: $card-bg;
+    border-top: solid $primary;
+    border-left: thick $primary;
+    border-right: solid $border-shadow;
+    border-bottom: heavy $border-shadow;
+    padding: 1 2;
+}
+
+.modal-small {
+    width: 56;
+}
+
+.modal-title {
+    color: $text;
+    text-style: bold;
+    margin-bottom: 0;
+}
+
+.modal-subtitle {
+    color: $text-muted;
+    margin-bottom: 1;
+}
+
+.modal-scroll {
+    height: auto;
+    max-height: 16;
+    margin-bottom: 1;
+    scrollbar-size: 1 1;
+}
+
+.modal-input-row {
+    height: 3;
+    layout: horizontal;
+    margin-top: 0;
+    align-vertical: middle;
+}
+
+.modal-input-row Input {
+    width: 1fr;
+    margin-right: 1;
+    background: $recessed-bg;
+    border: solid $recessed-border;
+    color: $text;
+}
+
+.modal-input-row Input:focus {
+    border: solid $primary;
+}
+
+.modal-error {
+    color: $error;
+    height: 1;
+    margin-top: 0;
+}
+
+/* ── Live Runner Shell & Tabs ────────────────────────────────────────────── */
+
+.runner-shell {
+    width: 1fr;
+    height: 1fr;
+    background: transparent;
+    padding: 1 2;
+}
+
+TabbedContent {
+    height: 1fr;
+    margin-top: 0;
+}
+
+TabPane {
+    height: 1fr;
+    padding: 1 0 0 0;
+}
+
+#events-table {
+    height: 1fr;
+    max-height: 1fr;
+    margin: 0;
+}
+
+#saved-runs-table {
+    height: auto;
+    max-height: 22;
+}
+
+RichLog {
+    height: 1fr;
+    background: $recessed-bg;
+    border: solid $border-outline;
+    color: $text;
+    padding: 0 1;
+    scrollbar-size: 1 1;
+}

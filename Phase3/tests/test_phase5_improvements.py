@@ -10,10 +10,9 @@ import pandas as pd
 
 from aggregation.input_resolver import build_normalized_inputs
 from data.dataset_config import create_custom_dataset_config, serialize_dataset_config
-from final_batch_auditor.runner import run_final_batch_auditor
+from data.partition_context import _resolve_phenomenon
 from final_batch_report.round_input_resolver import resolve_round_report_context
 from investigation_analysis.contracts import build_hypothesis, build_hypothesis_set
-from judge.context_loader import _resolve_phenomenon
 from phase3_runtime.context_builder import build_planner_context, build_router_context
 from planner.context_resolver import project_planner_round_context
 from router.context_reducer import project_router_context_min
@@ -236,8 +235,6 @@ def test_planner_router_aggregation_report_context_handoffs(tmp_path: Path):
     agg_worker_logs = tmp_path / "worker_runs"
     scripted = iter(
         [
-            json.dumps({"decision": "continue", "reasoning": "Reviewing duplication."}),
-            json.dumps({"decision": "continue", "reasoning": "Preparing duplication check."}),
             json.dumps(
                 {
                     "decision": "action",
@@ -253,7 +250,7 @@ def test_planner_router_aggregation_report_context_handoffs(tmp_path: Path):
                         "hypothesis_id": "h1",
                         "status": "completed",
                         "findings": ["Checked duplication."],
-                        "evidence_refs": ["task-1_step_03"],
+                        "evidence_refs": ["task-1_step_01"],
                         "contradictions": [],
                         "limitations": [],
                     },
@@ -315,7 +312,7 @@ def test_planner_router_aggregation_report_context_handoffs(tmp_path: Path):
     )
     assert normalized["strategic_objective"] == planner_strategy["strategic_objective"]
     assert normalized["task_context"][0]["task_scope"] == "Check dataset duplication."
-    assert "duplicate_ratio" in normalized["verified_tool_metrics"]["task-1_step_03"]["metrics"]
+    assert "duplicate_ratio" in normalized["verified_tool_metrics"]["task-1_step_01"]["metrics"]
 
     # Final batch report round_input_resolver extracts task_scope & observation metrics/signals
     router_path = tmp_path / "router_run.json"
@@ -453,6 +450,7 @@ def test_worker_dynamic_memory_and_feature_summaries_window(tmp_path: Path):
         round_id="r-mem",
         llm_callable=_scripted_llm,
         log_dir=str(tmp_path / "logs"),
+        step_protocol="legacy_staged",
     )
 
     assert bundle["component_run"]["validation_ok"] is True
@@ -464,134 +462,9 @@ def test_worker_dynamic_memory_and_feature_summaries_window(tmp_path: Path):
     assert '"dst_port"' in prompts_seen[3].split('"verified_targets":')[1].split("]")[0]
 
 
-def test_judge_infilteration_spelling_and_auditor_repair(tmp_path: Path):
-    """Workstream 5: Judge matches Infilteration spelling & Final Batch Auditor repairs invalid ref."""
+def test_infilteration_spelling_resolution():
+    """Workstream 5: Partition phenomenon matcher handles Infilteration spelling."""
     assert _resolve_phenomenon("Thursday-WorkingHours-Afternoon-Infilteration.pcap_ISCX.csv") == "infiltration"
-
-    batch_id = "audit-repair-batch"
-    substrate = build_semantic_substrate(
-        substrate_id="sub-1",
-        batch_id=batch_id,
-        compressed_regions=[
-            build_region(
-                region_id="region-1",
-                region_kind="dependency_region",
-                status="broad_unvalidated",
-                summary="src_bytes and dst_bytes show strong coupling.",
-                feature_scope=build_feature_scope(
-                    features=["src_bytes", "dst_bytes"],
-                    feature_groups=["flow_size"],
-                    locality=build_locality_descriptor(
-                        scope_type="partition_global",
-                        scope_value=batch_id,
-                        localized=False,
-                        notes=["Global dependency."],
-                    ),
-                ),
-                evidence_refs=["e1"],
-            )
-        ],
-        preserved_weak_signals=[],
-        contradictions=[],
-        unresolved_tensions=[],
-    )
-    hyp_set = build_hypothesis_set(
-        analysis_id="an-1",
-        batch_id=batch_id,
-        hypotheses=[
-            build_hypothesis(
-                hypothesis_id="h1",
-                summary="Coupled features may act as a shortcut.",
-                evidence_refs=["e1"],
-                open_questions=["Is coupling local?"],
-            )
-        ],
-    )
-    state_dict = init_canonical_batch_state(
-        batch_id=batch_id,
-        structural_substrate=substrate,
-        hypothesis_set=hyp_set,
-    ).to_dict()
-    sm_bundle = run_state_manager(
-        state_dict,
-        {
-            "batch_id": batch_id,
-            "round_id": "round_001",
-            "hypothesis_id": "h1",
-            "merged_findings": ["Observed coupling on src_bytes."],
-            "evidence_refs": ["e1"],
-            "preserved_contradictions": [],
-            "open_gaps": ["Need partition transfer check."],
-            "update_focus": "Preserve open gap.",
-        },
-        llm_callable=lambda _: json.dumps(
-            {
-                "state_delta_record": {
-                    "batch_id": batch_id,
-                    "round_id": "round_001",
-                    "hypothesis_id": "h1",
-                    "summary": "Coupled features show local dependence with open transfer uncertainty.",
-                    "status": "active",
-                    "evidence_refs": ["e1"],
-                    "preserved_contradictions": [],
-                    "open_gaps": ["Need partition transfer check."],
-                    "merged_findings": ["Observed coupling on src_bytes."],
-                    "update_focus": "Preserve open gap.",
-                    "applied_updates": [
-                        {"field": "summary", "reason": "Preserved observed coupling and open transfer gap."}
-                    ],
-                }
-            }
-        ),
-        log_dir=str(tmp_path / "sm_logs"),
-    )
-
-    calls: list[str] = []
-
-    def _repairing_auditor(prompt: str) -> str:
-        calls.append(prompt)
-        if len(calls) == 1:
-            return json.dumps(
-                {
-                    "debugging_audit_report": {
-                        "batch_id": batch_id,
-                        "trajectory_summary": "Round 1 inspected h1.",
-                        "hypothesis_summary": "h1 remained partially absorbed with open gap.",
-                        "surviving_contradictions": [],
-                        "open_pressures": ["Transfer gap remains open."],
-                        "failure_summary": "Bounded run.",
-                        "traceability_refs": [],
-                    }
-                }
-            )
-        return json.dumps(
-            {
-                "debugging_audit_report": {
-                    "batch_id": batch_id,
-                    "trajectory_summary": "Round 1 inspected h1.",
-                    "hypothesis_summary": "h1 remained partially absorbed with open gap.",
-                    "surviving_contradictions": [],
-                    "open_pressures": ["Transfer gap remains open."],
-                    "failure_summary": "Bounded run.",
-                    "traceability_refs": ["e1"],
-                }
-            }
-        )
-
-    audit_bundle = run_final_batch_auditor(
-        sm_bundle,
-        is_final_batch=True,
-        llm_callable=_repairing_auditor,
-        log_dir=str(tmp_path / "audit_logs"),
-        max_retries=1,
-    )
-
-    assert len(calls) == 2
-    assert "REPAIR_NOTE:" in calls[1]
-    assert "VALID_TRACEABILITY_REFS" in calls[1]
-    assert audit_bundle["component_run"]["validation_ok"] is True
-    assert audit_bundle["component_run"]["report_committed"] is True
-    assert audit_bundle["runtime_metrics"]["retries_used"] == 1
 
 
 def test_router_repair_recovers_from_bad_ref_and_long_scope(tmp_path: Path):

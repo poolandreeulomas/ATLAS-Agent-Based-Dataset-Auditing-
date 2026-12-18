@@ -8,6 +8,7 @@ from time import perf_counter
 from typing import Any, Callable
 
 from data.dataset_config import resolve_dataset_config
+from worker.contracts import canonical_action_signature
 from tools.registry import get_tool_capability_records
 from utils.openai_response import build_responses_create_kwargs, extract_response_text
 from worker.contracts import SCHEMA_VERSION, build_worker_output
@@ -175,6 +176,41 @@ def _build_runtime_local_context_index(local_context_records: list[dict[str, Any
     }
 
 
+def _count_remaining_novel_actions(
+    *,
+    allowed_actions: list[str],
+    scoped_features: set[str],
+    executed_signatures: set[tuple[str, str, str]],
+    batch_prior_signatures: set[tuple[str, str, str]],
+) -> int:
+    """Deterministically estimate remaining untried canonical actions in local task scope."""
+    covered = executed_signatures | batch_prior_signatures
+    covered_sym = {(sig[0], sig[1]) for sig in covered} | {
+        (sig[0], sig[2]) for sig in covered if sig[0] == "relation_verification" and sig[2]
+    }
+    remaining = 0
+    for ac in allowed_actions:
+        if ac in {"duplication_verification", "order_structure_verification"}:
+            sig = canonical_action_signature(ac, "__dataset__", None)
+            if sig not in covered:
+                remaining += 1
+        elif ac == "subgroup_stratification_verification":
+            targets = scoped_features or {"__auxiliary__"}
+            for feat in targets:
+                if (ac, feat) not in covered_sym:
+                    remaining += 1
+        elif ac in {"relation_verification", "conditional_contribution_verification"}:
+            for feat in scoped_features:
+                if (ac, feat) not in covered_sym:
+                    remaining += 1
+        else:
+            for feat in scoped_features:
+                sig = canonical_action_signature(ac, feat, None)
+                if sig not in covered:
+                    remaining += 1
+    return remaining
+
+
 def run_worker(
     worker_task: dict[str, Any],
     worker_runtime_refs: dict[str, Any],
@@ -188,6 +224,9 @@ def run_worker(
     replay_of: str | None = None,
     caller_mode: str = "cli",
     investigation_memory: dict[str, Any] | None = None,
+    step_protocol: str = "adaptive",
+    shared_runtime_dataset: dict[str, Any] | None = None,
+    batch_evidence_store: Any | None = None,
 ) -> dict[str, Any]:
     raw_worker_task = worker_task if isinstance(worker_task, dict) else {}
     raw_worker_runtime_refs = worker_runtime_refs if isinstance(
@@ -263,7 +302,10 @@ def run_worker(
             "dataset_handles", {}).get("dataset_config")
         try:
             dataset_config = resolve_dataset_config(raw_dataset_config)
-            runtime_dataset = prepare_worker_dataset(dataset_path, config=dataset_config)
+            if shared_runtime_dataset is not None:
+                runtime_dataset = shared_runtime_dataset
+            else:
+                runtime_dataset = prepare_worker_dataset(dataset_path, config=dataset_config)
             callable_to_use = llm_callable or _build_openai_worker_callable(
                 model_name, temperature)
             max_steps = int(budget_rules.get("max_steps", 0) or 0)
@@ -285,15 +327,89 @@ def run_worker(
                 active_memory["remaining_targets"] = list(candidate_targets)
             active_memory.setdefault("verified_targets", [])
             prior_reasoning_notes: list[str] = []
+            executed_signatures: set[tuple[str, str, str]] = set()
+            failed_signature_attempts: dict[tuple[str, str, str], int] = {}
+            terminal_error_codes = {
+                "INSUFFICIENT_VARIANCE",
+                "INSUFFICIENT_RELATION_DATA",
+                "INSUFFICIENT_CONDITIONING_FEATURES",
+                "INVALID_FEATURE",
+                "INVALID_ACTION",
+                "DATASET_VALIDATION_ERROR",
+                "TOOL_DISABLED",
+            }
+            last_step_new_signals = 0
+            allowed_action_list = list(raw_worker_task.get("allowed_actions") or [])
+            allowed_action_set = set(allowed_action_list)
+            use_adaptive = step_protocol == "adaptive"
 
             for step_index in range(1, max_steps + 1):
                 steps_used = step_index
                 attempt_index = 0
                 repair_note: str | None = None
                 prior_response: str | None = None
-                step_mode = _step_mode(step_index, max_steps)
-                allowed_decisions = _allowed_decisions_for_step(
-                    step_index, max_steps)
+
+                discovered_now = _collect_discovered_partner_features(tool_events, max_count=4)
+                scoped_features = set(candidate_targets) | set(discovered_now)
+                batch_prior_facts: list[str] = []
+                batch_prior_call_ids: set[str] = set()
+                batch_prior_signatures: set[tuple[str, str, str]] = set()
+                local_call_ids_now = {
+                    str(event.get("call_id", "")).strip()
+                    for event in tool_events
+                    if str(event.get("call_id", "")).strip()
+                }
+                if batch_evidence_store is not None:
+                    (
+                        batch_prior_facts,
+                        batch_prior_call_ids,
+                        batch_prior_signatures,
+                    ) = batch_evidence_store.project_for_worker(
+                        target_features=scoped_features,
+                        allowed_actions=allowed_action_set,
+                        high_priority_targets=list(active_memory.get("high_priority_targets") or []),
+                        exclude_call_ids=local_call_ids_now,
+                        max_lines=12,
+                        max_chars=1500,
+                    )
+
+                remaining_novel = _count_remaining_novel_actions(
+                    allowed_actions=allowed_action_list,
+                    scoped_features=scoped_features,
+                    executed_signatures=executed_signatures,
+                    batch_prior_signatures=batch_prior_signatures,
+                )
+                has_evidence = bool(tool_events) or bool(batch_prior_call_ids)
+
+                if use_adaptive:
+                    if step_index >= max_steps:
+                        step_mode = "final_synthesis"
+                        allowed_decisions = {"finish"}
+                    elif remaining_novel == 0 and has_evidence:
+                        step_mode = "final_synthesis"
+                        allowed_decisions = {"finish"}
+                    elif step_index == 1:
+                        step_mode = "initial_plan_and_acquire"
+                        allowed_decisions = {"action"}
+                    else:
+                        step_mode = "iterative_verification"
+                        allowed_decisions = {"action", "finish"}
+                else:
+                    step_mode = _step_mode(step_index, max_steps)
+                    allowed_decisions = _allowed_decisions_for_step(
+                        step_index, max_steps)
+
+                task_progress_state = {
+                    "current_step": step_index,
+                    "max_steps": max_steps,
+                    "step_mode": step_mode,
+                    "remaining_targets": list(active_memory.get("remaining_targets") or []),
+                    "remaining_novel_actions": remaining_novel,
+                    "local_tool_calls": len(tool_events),
+                    "batch_prior_facts_count": len(batch_prior_facts),
+                    "last_step_new_signals": last_step_new_signals,
+                    "stop_conditions": list(raw_worker_task.get("stop_conditions") or []),
+                }
 
                 # Instrument worker step start
                 worker_step("worker", task_id=task_id, step=step_index,
@@ -312,7 +428,14 @@ def run_worker(
                         repair_note=repair_note,
                         prior_response=prior_response,
                         investigation_memory=active_memory,
+                        step_protocol=step_protocol,
+                        step_mode_override=step_mode,
+                        batch_prior_facts=batch_prior_facts,
+                        batch_prior_call_ids=batch_prior_call_ids,
+                        task_progress_state=task_progress_state,
                     )
+                    if batch_evidence_store is not None:
+                        batch_evidence_store.record_prompt_chars("worker", len(prompt_text))
                     prompt_snapshots.append(
                         {
                             "step_index": step_index,
@@ -367,11 +490,14 @@ def run_worker(
 
                     step_validation = validate_worker_step_decision(
                         parsed_step,
-                        allowed_actions=set(
-                            raw_worker_task.get("allowed_actions") or []),
+                        allowed_actions=allowed_action_set,
                         known_context_refs=set(local_context_index.keys()),
                         allowed_decisions=allowed_decisions,
                         require_reasoning=step_mode != "final_synthesis",
+                        prior_action_signatures=executed_signatures if use_adaptive else None,
+                        batch_prior_signatures=batch_prior_signatures if use_adaptive else None,
+                        has_acquired_evidence=has_evidence,
+                        remaining_novel_actions=remaining_novel if use_adaptive else None,
                     )
                     step_actions = [dict(item) for item in (
                         parsed_step.get("actions") or []) if isinstance(item, dict)]
@@ -398,6 +524,10 @@ def run_worker(
                                       round_id=normalized_round_id, task_id=task_id, hypothesis_id=hypothesis_id, step=step_index)
                     if not step_validation["ok"]:
                         message = step_validation["errors"][0]["message"]
+                        if batch_evidence_store is not None and (
+                            "Duplicate canonical action" in message or "BATCH_PRIOR_FACTS" in message
+                        ):
+                            batch_evidence_store.record_redundant_prevented(1)
                         failure_events.append(
                             {
                                 "step_index": step_index,
@@ -427,12 +557,17 @@ def run_worker(
                         reasoning_summary = str(parsed_step.get("reasoning") or "").strip()
                         if reasoning_summary:
                             active_memory["current_strategy"] = reasoning_summary[:400]
-                            prior_reasoning_notes.append(f"step_{step_index} ({step_mode}): {reasoning_summary[:220]}")
+                            prior_reasoning_notes.append(f"step_{step_index} ({step_mode}): {reasoning_summary[:180]}")
                             active_memory["prior_step_reasoning"] = list(prior_reasoning_notes[-3:])
                         termination_cause = "reasoning_step_completed"
                         break
 
                     if parsed_step["decision"] == "action":
+                        reasoning_summary = str(parsed_step.get("reasoning") or "").strip()
+                        if reasoning_summary:
+                            active_memory["current_strategy"] = reasoning_summary[:400]
+                            prior_reasoning_notes.append(f"step_{step_index} ({step_mode}): {reasoning_summary[:180]}")
+                            active_memory["prior_step_reasoning"] = list(prior_reasoning_notes[-3:])
                         pending_tool_events: list[dict[str, Any]] = []
                         repair_reason = ""
                         needs_repair = False
@@ -449,6 +584,7 @@ def run_worker(
                                 runtime_dataset=runtime_dataset,
                                 local_context_index=local_context_index,
                                 expanded_features=discovered_features,
+                                batch_evidence_store=batch_evidence_store,
                             )
                             tool_event["step_index"] = step_index
                             tool_event["action_index"] = action_index
@@ -488,15 +624,37 @@ def run_worker(
                             )
                             continue
                         tool_events.extend(pending_tool_events)
+                        step_new_sig_count = 0
                         verified_list = list(active_memory.get("verified_targets") or [])
                         for ev in pending_tool_events:
-                            if not (ev.get("ok") and ev.get("execution_ok")):
-                                continue
                             act = ev.get("action") if isinstance(ev.get("action"), dict) else {}
+                            sig = canonical_action_signature(
+                                str(act.get("action_class") or "").strip(),
+                                str(act.get("feature_name") or "").strip() or None,
+                                str(act.get("related_feature_name") or "").strip() or None,
+                            )
+                            if not (ev.get("ok") and ev.get("execution_ok")):
+                                lims = (ev.get("tool_result") or {}).get("limitations") or []
+                                err_codes = {
+                                    str(item.get("code") or "").strip()
+                                    for item in lims
+                                    if isinstance(item, dict) and item.get("code")
+                                }
+                                attempts = failed_signature_attempts.get(sig, 0) + 1
+                                failed_signature_attempts[sig] = attempts
+                                if (err_codes & terminal_error_codes) or attempts >= 2:
+                                    executed_signatures.add(sig)
+                                    ev["do_not_retry"] = True
+                                continue
+                            executed_signatures.add(sig)
+                            tr_obs = (ev.get("tool_result") or {}).get("observations") or {}
+                            if not (ev.get("tool_metrics") or {}).get("cache_hit"):
+                                step_new_sig_count += len(tr_obs.get("signals") or [])
                             for key in ("feature_name", "related_feature_name"):
                                 tgt = str(act.get(key) or "").strip()
                                 if tgt and tgt != "__dataset__" and tgt not in verified_list:
                                     verified_list.append(tgt)
+                        last_step_new_signals = step_new_sig_count
                         active_memory["verified_targets"] = verified_list
                         verified_set = set(verified_list)
                         remaining_list = [
@@ -512,7 +670,7 @@ def run_worker(
 
                     candidate_worker_result = dict(
                         parsed_step.get("worker_result", {}))
-                    known_refs = {event["call_id"] for event in tool_events}
+                    known_refs = {event["call_id"] for event in tool_events} | set(batch_prior_call_ids)
                     final_result_validation = validate_worker_result(
                         candidate_worker_result,
                         expected_task_id=task_id,
@@ -550,6 +708,18 @@ def run_worker(
                                       round_id=normalized_round_id, task_id=task_id, hypothesis_id=hypothesis_id)
                     if final_result_validation["ok"]:
                         worker_result = candidate_worker_result
+                        if batch_evidence_store is not None:
+                            local_ids_final = {
+                                str(event.get("call_id", "")).strip()
+                                for event in tool_events
+                                if str(event.get("call_id", "")).strip()
+                            }
+                            cited_prior = (
+                                set(worker_result.get("evidence_refs") or []) - local_ids_final
+                            ) & set(batch_prior_call_ids)
+                            batch_evidence_store.record_memory_citations(len(cited_prior))
+                            if step_index < max_steps:
+                                batch_evidence_store.record_worker_early_finish()
                         worker_output = build_worker_output(
                             batch_id=normalized_batch_id,
                             round_id=normalized_round_id,

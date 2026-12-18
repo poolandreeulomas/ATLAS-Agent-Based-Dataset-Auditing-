@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
@@ -75,13 +76,25 @@ def _build_request(
     feature_name: str | None,
     related_feature_name: str | None,
 ) -> dict[str, Any]:
-    if tool_name == "duplication_analysis":
+    if tool_name in {"duplication_analysis", "row_order_leakage_analysis"} or (
+        tool_name == "subgroup_stratified_analysis"
+        and (not feature_name or feature_name == "__auxiliary__")
+        and not related_feature_name
+    ):
         target_scope = "dataset"
         input_refs: dict[str, Any] = {}
-    elif tool_name in {"feature_relation", "shortcut_analysis"} and related_feature_name:
+        if tool_name == "subgroup_stratified_analysis" and feature_name:
+            input_refs["feature_name"] = feature_name
+    elif tool_name in {
+        "feature_relation",
+        "shortcut_analysis",
+        "conditional_feature_analysis",
+        "neighborhood_consistency_analysis",
+        "subgroup_stratified_analysis",
+    } and related_feature_name:
         target_scope = "feature_pair"
         input_refs = {
-            "feature_name": feature_name,
+            "feature_name": feature_name or ("__auxiliary__" if tool_name == "subgroup_stratified_analysis" else feature_name),
             "related_feature_name": related_feature_name,
         }
     else:
@@ -155,6 +168,7 @@ def execute_worker_action(
     runtime_dataset: dict[str, Any],
     local_context_index: dict[str, dict[str, Any]],
     expanded_features: list[str] | set[str] | None = None,
+    batch_evidence_store: Any | None = None,
 ) -> dict[str, Any]:
     action_class = str(action.get("action_class") or "").strip()
     context_ref = str(action.get("context_ref") or "").strip()
@@ -189,9 +203,10 @@ def execute_worker_action(
     expanded_set = set(expanded_features or ())
     effective_allowed = allowed_features | expanded_set
     dataset_valid_features = set(runtime_dataset.get("valid_numeric_features") or [])
+    admitted_dataset_features = effective_allowed | dataset_valid_features
     context_expanded = False
 
-    if tool_name != "duplication_analysis":
+    if tool_name not in {"duplication_analysis", "row_order_leakage_analysis", "subgroup_stratified_analysis"}:
         if feature_name is None:
             return _build_invalid_tool_event(
                 call_id=call_id,
@@ -199,34 +214,65 @@ def execute_worker_action(
                 tool_name=tool_name,
                 message="feature_name is required for the selected action.",
             )
-        if allowed_features and feature_name not in effective_allowed:
+        if allowed_features and feature_name not in admitted_dataset_features:
             return _build_invalid_tool_event(
                 call_id=call_id,
                 action=action,
                 tool_name=tool_name,
-                message=f"feature_name '{feature_name}' is outside the selected local context.",
+                message=f"feature_name '{feature_name}' is not a valid dataset feature in the selected local context.",
             )
         if allowed_features and feature_name not in allowed_features:
             context_expanded = True
+    elif tool_name == "subgroup_stratified_analysis":
+        if feature_name is None:
+            feature_name = "__auxiliary__"
+        elif feature_name != "__auxiliary__":
+            if allowed_features and feature_name not in admitted_dataset_features:
+                return _build_invalid_tool_event(
+                    call_id=call_id,
+                    action=action,
+                    tool_name=tool_name,
+                    message=f"feature_name '{feature_name}' is not a valid dataset feature in the selected local context.",
+                )
+            if allowed_features and feature_name not in allowed_features:
+                context_expanded = True
 
     if related_feature_name is not None:
-        if tool_name not in {"feature_relation", "shortcut_analysis"}:
+        if tool_name not in {
+            "feature_relation",
+            "shortcut_analysis",
+            "conditional_feature_analysis",
+            "neighborhood_consistency_analysis",
+            "subgroup_stratified_analysis",
+        }:
             return _build_invalid_tool_event(
                 call_id=call_id,
                 action=action,
                 tool_name=tool_name,
-                message="related_feature_name is only supported for relation_verification or shortcut_verification actions.",
+                message="related_feature_name is only supported for pairwise verification actions.",
             )
-        pairwise_allowed = effective_allowed | dataset_valid_features
-        if allowed_features and related_feature_name not in pairwise_allowed:
-            return _build_invalid_tool_event(
-                call_id=call_id,
-                action=action,
-                tool_name=tool_name,
-                message=f"related_feature_name '{related_feature_name}' is outside the selected local context.",
+        rel_parts = (
+            [p.strip() for p in str(related_feature_name).split(",") if p.strip()]
+            if tool_name == "conditional_feature_analysis" and "," in str(related_feature_name)
+            else (
+                []
+                if (
+                    (tool_name == "neighborhood_consistency_analysis" and str(related_feature_name).strip() == "__multivariate__")
+                    or (tool_name == "subgroup_stratified_analysis" and str(related_feature_name).strip() == "__auxiliary__")
+                )
+                else [str(related_feature_name).strip()]
             )
-        if allowed_features and related_feature_name not in allowed_features:
-            context_expanded = True
+        )
+        for rel_part in rel_parts:
+            if allowed_features and rel_part not in admitted_dataset_features:
+                return _build_invalid_tool_event(
+                    call_id=call_id,
+                    action=action,
+                    tool_name=tool_name,
+                    message=f"related_feature_name '{rel_part}' is not a valid dataset feature in the selected local context.",
+                )
+            if allowed_features and rel_part not in allowed_features:
+                context_expanded = True
 
     request = _build_request(
         call_id=call_id,
@@ -234,6 +280,39 @@ def execute_worker_action(
         feature_name=feature_name,
         related_feature_name=related_feature_name,
     )
+
+    if batch_evidence_store is not None:
+        cached_entry = batch_evidence_store.get(
+            tool_name, feature_name, related_feature_name
+        )
+        if cached_entry is not None:
+            reused_result = deepcopy(cached_entry["tool_result"])
+            reused_result["call_id"] = call_id
+            result_validation = validate_tool_result(reused_result)
+            return {
+                "ok": bool(result_validation.get("ok")),
+                "execution_ok": True,
+                "call_id": call_id,
+                "action": dict(action),
+                "tool_name": tool_name,
+                "request": request,
+                "request_validation": {"ok": True, "errors": [], "warnings": []},
+                "raw_tool_output": {"ok": True, "tool": tool_name, "cached": True},
+                "tool_result": reused_result,
+                "result_validation": result_validation,
+                "cache_events": [
+                    {
+                        "cache_key": str(cached_entry["canonical_key"]),
+                        "status": "batch_store_hit",
+                        "origin_call_id": cached_entry["origin_call_id"],
+                    }
+                ],
+                "artifact_paths": {},
+                "tool_metrics": {"duration_ms": 0.0, "cache_hit": True},
+                "context_expanded": context_expanded,
+                "error_message": "",
+            }
+
     tool_bundle = execute_tool_call(
         request,
         dataset_path=runtime_dataset["dataset_path"],
@@ -245,6 +324,15 @@ def execute_worker_action(
 
     raw_tool_output = sanitize_json_like(tool_bundle["raw_tool_output"])
     tool_result = sanitize_json_like(tool_bundle["tool_result"])
+    if batch_evidence_store is not None and tool_result.get("status") == "ok":
+        batch_evidence_store.put(
+            tool_name=tool_name,
+            action_class=action_class,
+            feature_name=feature_name,
+            related_feature_name=related_feature_name,
+            call_id=call_id,
+            tool_result=tool_result,
+        )
     cache_events = list(tool_bundle.get("cache_record", {}).get("events", []))
     validation_report = tool_bundle.get("validation_report", {})
     request_validation = validation_report.get(

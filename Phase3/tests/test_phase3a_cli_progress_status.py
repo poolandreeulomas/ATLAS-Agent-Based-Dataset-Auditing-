@@ -2,7 +2,6 @@ from interface.cli import NidsAgentCli, SessionConfig
 from interface.terminal_ui import (
     render_aggregation_menu,
     render_critic_menu,
-    render_final_batch_auditor_menu,
     render_hypothesis_ranking_menu,
     render_investigation_analysis_menu,
     render_planner_menu,
@@ -57,11 +56,6 @@ def test_component_menus_hide_available_labels_and_keep_planned_progress_labels(
         latest_run_name=None,
     )
     critic_menu = render_critic_menu(
-        dataset_name="dataset.csv",
-        model_name="gpt-4.1-mini",
-        latest_run_name=None,
-    )
-    final_batch_auditor_menu = render_final_batch_auditor_menu(
         dataset_name="dataset.csv",
         model_name="gpt-4.1-mini",
         latest_run_name=None,
@@ -127,23 +121,12 @@ def test_component_menus_hide_available_labels_and_keep_planned_progress_labels(
     assert "Critic Config" in critic_menu
     assert "Critic Config  <planned>" not in critic_menu
 
-    assert "Run Final Batch Auditor" in final_batch_auditor_menu
-    assert "Evaluate Final Batch Audits  <planned>" in final_batch_auditor_menu
-    assert "Debug / Replay Final Batch Audit  <planned>" in final_batch_auditor_menu
-    assert "Final Batch Auditor Config  <planned>" in final_batch_auditor_menu
-
-    assert "Run Cognitive Chain" in phase3a_runtime_menu
-    assert "Run Hypothesis Execution" in phase3a_runtime_menu
-    assert "Run Full Round" in phase3a_runtime_menu
-    assert "Run Full Batch" in phase3a_runtime_menu
-    assert ("Review Latest ATLAS Batch Run" in phase3a_runtime_menu or
-            "Review Latest Phase 3A Batch Run" in phase3a_runtime_menu)
-    assert ("View Saved ATLAS Batch Runs" in phase3a_runtime_menu or
-            "View Saved Phase 3A Batch Runs" in phase3a_runtime_menu)
-    assert ("Evaluate ATLAS Batch Runs  <planned>" in phase3a_runtime_menu or
-            "Evaluate Phase 3A Batch Runs  <planned>" in phase3a_runtime_menu)
-    assert ("Debug / Replay ATLAS Batch Run  <planned>" in phase3a_runtime_menu or
-            "Debug / Replay Phase 3A Batch Run  <planned>" in phase3a_runtime_menu)
+    assert "[1] Run Partition" in phase3a_runtime_menu
+    assert "[2] Run Full Dataset" in phase3a_runtime_menu
+    assert "Review Latest Partition Audit" in phase3a_runtime_menu
+    assert "View Saved Partition Audits" in phase3a_runtime_menu
+    assert "<planned>" not in phase3a_runtime_menu
+    assert "[H] Help" in phase3a_runtime_menu
     assert "Open Session Config" in phase3a_runtime_menu
     assert "planning_model" in phase3a_runtime_menu
     assert "worker_model" in phase3a_runtime_menu
@@ -288,47 +271,17 @@ def test_critic_menu_reports_pending_actions_explicitly():
     )
 
 
-def test_final_batch_auditor_menu_reports_pending_actions_explicitly():
-    cli = object.__new__(NidsAgentCli)
-    cli.session_config = SessionConfig(model_name="gpt-4.1-mini")
-    cli._last_final_batch_auditor_run = None
-    cli._get_latest_final_batch_auditor_run_context = lambda: None
-    cli._get_selected_dataset_label = lambda: "dataset.csv"
-    cli._render = lambda content: setattr(cli, "_last_rendered", content)
-    cli._read_letter_choice = lambda valid_choices: "E"
-    cli._quit = lambda: None
-
-    captured: dict[str, str] = {}
-    cli._show_info = lambda message: captured.setdefault("message", message)
-
-    route = cli._final_batch_auditor_menu()
-
-    assert route == "final_batch_auditor"
-    assert captured["message"] == (
-        "Final Batch Auditor evaluation is not implemented yet. Current CLI progress: "
-        "run, latest-run review, and saved-run browsing are implemented."
-    )
-
-
-def test_phase3a_runtime_menu_reports_pending_actions_explicitly():
+def test_phase3a_runtime_menu_routes_run_partition_and_full_dataset(monkeypatch):
     cli = object.__new__(NidsAgentCli)
     cli.session_config = SessionConfig(model_name="gpt-4.1-mini")
     cli._last_phase3a_runtime_run = None
     cli._get_latest_phase3a_runtime_run_context = lambda: None
     cli._get_selected_dataset_label = lambda: "dataset.csv"
     cli._render = lambda content: setattr(cli, "_last_rendered", content)
-    cli._read_menu_choice = lambda valid_choices: "E"
     cli._quit = lambda: None
 
-    captured: dict[str, str] = {}
-    cli._show_info = lambda message: captured.setdefault("message", message)
+    monkeypatch.setattr(cli, "_read_menu_choice", lambda valid_choices: "1")
+    assert cli._phase3a_runtime_menu() == "run_partition"
 
-    route = cli._phase3a_runtime_menu()
-
-    assert route == "phase3a_runtime"
-    assert captured["message"] in (
-        "Phase 3A Runtime evaluation is not implemented yet. Current CLI progress: "
-        "grouped execution, latest-run review, and saved-run browsing are implemented.",
-        "ATLAS Batch Runtime evaluation is not implemented yet. Current CLI progress: "
-        "grouped execution, latest-run review, and saved-run browsing are implemented.",
-    )
+    monkeypatch.setattr(cli, "_read_menu_choice", lambda valid_choices: "2")
+    assert cli._phase3a_runtime_menu() == "dataset_runtime"

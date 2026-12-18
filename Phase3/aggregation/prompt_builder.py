@@ -267,7 +267,7 @@ def build_aggregation_prompt(
         _render_output_contract(),
         "",
         "=== FIELD RULES ===",
-        'For merged_findings: output objects with "text" and "evidence_ids" (short IDs from SOURCE_EVIDENCE_IDS such as ["ev_0", "ev_1"]).',
+        'For merged_findings: output objects with "text" and "evidence_ids" (short IDs from SOURCE_EVIDENCE_IDS such as ["ev_0", "ev_1"]). Every entry in merged_findings MUST have >= 1 valid evidence_id (NEVER emit "evidence_ids": []). Any missing-feature limitation, scope constraint, or unverified check MUST go ONLY inside open_gaps, not in merged_findings.',
         "Do NOT copy raw step/call ref strings into an evidence_refs field and do NOT include an \"evidence_refs\" key — Python reconstructs full evidence_refs deterministically from evidence_ids.",
         'For preserved_contradiction_ids: output ID STRINGS ONLY, never contradiction text.',
         'IDs must come from SOURCE_CONTRADICTIONS shown above.',

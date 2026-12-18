@@ -130,16 +130,23 @@ def run_critic(
     caller_mode: str = "cli",
     is_final_round: bool = False,
     round_component_bundles: dict[str, Any] | None = None,
+    prior_state: dict[str, Any] | None = None,
+    prior_round_histories: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     request_id = f"critic_{uuid4().hex}"
     critic_context = build_critic_context(
         state_manager_bundle if isinstance(state_manager_bundle, dict) else {},
         is_final_round=is_final_round,
         round_component_bundles=round_component_bundles,
+        prior_state=prior_state,
+        prior_round_histories=prior_round_histories,
     )
     known_evidence_refs = set(critic_context.pop("known_evidence_refs", []))
     source_state_manager_run_path = str(
         critic_context.pop("source_state_manager_run_path", "") or ""
+    )
+    process_coverage_summary = dict(
+        critic_context.get("process_coverage_summary", {}) or {}
     )
     critic_input_min = dict(critic_context.get("critic_input_min", {}))
     semantic_landscape_summary = dict(
@@ -202,6 +209,7 @@ def run_critic(
             ranking_history=ranking_history,
             investigation_outcomes=investigation_outcomes,
             active_hypothesis_gaps=active_hypothesis_gaps,
+            process_coverage_summary=process_coverage_summary,
         )
         try:
             callable_to_use = llm_callable or _build_openai_critic_callable(

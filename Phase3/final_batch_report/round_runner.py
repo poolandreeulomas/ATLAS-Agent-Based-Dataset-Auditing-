@@ -70,6 +70,7 @@ def run_round_report(
     dataset_config: DatasetConfig | None = None,
     round_bundles: dict[str, Any] | None = None,
     round_manifest_path: str | Path | None = None,
+    batch_evidence_store: Any | None = None,
     llm_callable: RoundReportCallable | None = None,
     model_name: str = "gpt-4.1-mini",
     temperature: float = 0.0,
@@ -118,6 +119,7 @@ def run_round_report(
         dataset_path=dataset_path,
         dataset_config=dataset_config,
         round_bundles=round_bundles,
+        batch_evidence_store=batch_evidence_store,
     )
 
     batch_id = report_context["execution_identity"]["batch_id"]

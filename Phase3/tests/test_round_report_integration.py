@@ -336,11 +336,6 @@ def test_full_round_execution_triggers_round_report_in_orchestrator(tmp_path, mo
         "parsed_output": {},
         "artifact_paths": {"component_run_path": str(tmp_path / "ia.json")},
     })
-    monkeypatch.setattr(orch, "run_final_batch_auditor", lambda *a, **k: {
-        "component_run": {"report_committed": True, "status": "ok", "validation_ok": True},
-        "parsed_output": {},
-        "artifact_paths": {"component_run_path": str(tmp_path / "fba.json")},
-    })
 
     def fake_execute_round(*args, **kwargs):
         manifest = MagicMock()
@@ -408,11 +403,6 @@ def test_full_batch_does_not_invoke_round_report_by_default(tmp_path, monkeypatc
         "parsed_output": {},
         "artifact_paths": {"component_run_path": str(tmp_path / "ia.json")},
     })
-    monkeypatch.setattr(orch, "run_final_batch_auditor", lambda *a, **k: {
-        "component_run": {"report_committed": True, "status": "ok", "validation_ok": True},
-        "parsed_output": {},
-        "artifact_paths": {"component_run_path": str(tmp_path / "fba.json")},
-    })
 
     def fake_execute_round(*args, **kwargs):
         manifest = MagicMock()
@@ -471,11 +461,6 @@ def test_round_report_failure_does_not_abort_completed_round(tmp_path, monkeypat
         "component_run": {"validation_ok": True, "status": "ok"},
         "parsed_output": {},
         "artifact_paths": {"component_run_path": str(tmp_path / "ia.json")},
-    })
-    monkeypatch.setattr(orch, "run_final_batch_auditor", lambda *a, **k: {
-        "component_run": {"report_committed": True, "status": "ok", "validation_ok": True},
-        "parsed_output": {},
-        "artifact_paths": {"component_run_path": str(tmp_path / "fba.json")},
     })
 
     def fake_execute_round(*args, **kwargs):

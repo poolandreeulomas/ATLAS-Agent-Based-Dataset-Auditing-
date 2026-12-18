@@ -44,6 +44,7 @@ def _encode_non_numeric_columns(
     encoded_df = df.copy()
     ignored = set(config.ignored_columns)
     codebooks: dict[str, dict[str, int]] = {}
+    inverse_codebooks: dict[str, dict[str, str]] = {}
     encoding_meta: dict[str, dict[str, Any]] = {}
 
     non_numeric_cols = [
@@ -77,7 +78,8 @@ def _encode_non_numeric_columns(
         )
         mapping = {cat: idx for idx, cat in enumerate(ordered_categories)}
         encoded_df[col] = normalized.map(mapping).astype("int64")
-        codebooks[str(col)] = {str(k): int(v) for k, v in list(mapping.items())[:20]}
+        codebooks[str(col)] = {str(k): int(v) for k, v in list(mapping.items())[:50]}
+        inverse_codebooks[str(col)] = {str(int(v)): str(k) for k, v in list(mapping.items())[:50]}
         encoding_meta[str(col)] = {
             "encoding": "frequency_rank_int",
             "unique_categories": len(mapping),
@@ -85,6 +87,7 @@ def _encode_non_numeric_columns(
 
     return encoded_df, {
         "categorical_codebooks": codebooks,
+        "categorical_inverse_codebooks": inverse_codebooks,
         "encoded_metadata_columns": encoding_meta,
     }
 
@@ -162,6 +165,11 @@ def load_dataset(file_path: str | Path, config: DatasetConfig) -> tuple[pd.DataF
         for col in config.ignored_columns
     ]
 
+    effective_aux_columns = [
+        col.strip() if config.strip_column_names else col
+        for col in config.auxiliary_stratification_columns
+    ]
+
     effective_config = DatasetConfig(
         dataset_name=config.dataset_name,
         label_column=effective_label_column,
@@ -169,6 +177,7 @@ def load_dataset(file_path: str | Path, config: DatasetConfig) -> tuple[pd.DataF
         attack_labels=config.attack_labels,
         attack_label_mode=config.attack_label_mode,
         ignored_columns=effective_ignored_columns,
+        auxiliary_stratification_columns=effective_aux_columns,
         non_numeric_policy=config.non_numeric_policy,
         strip_column_names=config.strip_column_names,
         delimiter=config.delimiter,
@@ -176,12 +185,22 @@ def load_dataset(file_path: str | Path, config: DatasetConfig) -> tuple[pd.DataF
 
     validate_label_column(df.columns.tolist(), effective_config.label_column)
 
+    auxiliary_columns: dict[str, Any] = {}
+    for aux_col in effective_aux_columns:
+        if aux_col in df.columns and aux_col != effective_config.label_column:
+            auxiliary_columns[aux_col] = (
+                df[aux_col].fillna("__MISSING__").astype(str).str.strip().to_numpy()
+            )
+
     keep_columns = _build_clean_columns(df, effective_config)
     cleaned_df = df[keep_columns].copy()
+    if auxiliary_columns:
+        cleaned_df.attrs["auxiliary_columns"] = auxiliary_columns
 
     if effective_config.non_numeric_policy == "encode_metadata":
         cleaned_df, meta_info = _encode_non_numeric_columns(cleaned_df, effective_config)
         cleaned_df.attrs["categorical_codebooks"] = meta_info["categorical_codebooks"]
+        cleaned_df.attrs["categorical_inverse_codebooks"] = meta_info["categorical_inverse_codebooks"]
         cleaned_df.attrs["encoded_metadata_columns"] = meta_info["encoded_metadata_columns"]
 
     if effective_config.label_column != config.label_column:

@@ -74,6 +74,8 @@ def _render_id_preservation_instruction(prior_ids: list[str]) -> str:
         "\nYou MUST preserve these exact hypothesis IDs. Do not assign new numeric ranges."
         "\nFor each hypothesis you produce, use its existing ID from the prior set."
         "\nIf you refine a hypothesis, keep its original ID. Do not create new hyp_011, hyp_012, etc."
+        "\nKeep each hypothesis focused on a single coherent structural mechanism rather than bundling unrelated observations under one ID."
+        "\nWhen iteration state notes indicate a question is already answered or unobservable in this tabular partition, retain its concise framing without reopening resolved questions."
         f"\nPrior hypothesis IDs: {ids_formatted}"
         "\nOutput hypotheses MUST use only these prior IDs."
         "\n"

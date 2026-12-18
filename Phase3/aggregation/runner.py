@@ -95,6 +95,7 @@ def run_aggregation(
     source_run_dirs: list[str] | None = None,
     planner_strategy: dict[str, Any] | None = None,
     worker_tasks: list[dict[str, Any]] | None = None,
+    batch_evidence_store: Any | None = None,
 ) -> dict[str, Any]:
     raw_worker_result_set = worker_result_set if isinstance(
         worker_result_set, dict) else {}
@@ -116,6 +117,7 @@ def run_aggregation(
         source_run_dirs=source_run_dirs,
         planner_strategy=planner_strategy,
         worker_tasks=worker_tasks,
+        batch_evidence_store=batch_evidence_store,
     )
     overlap_diagnostics = list(
         normalized_inputs.get("overlap_diagnostics", []))

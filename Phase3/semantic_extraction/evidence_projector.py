@@ -84,6 +84,10 @@ def project_overview_evidence(overview_summary_min: dict[str, Any] | None) -> di
         result["representative_features"] = rep_features
     if isinstance(raw.get("partition_class_summary"), dict) and raw.get("partition_class_summary"):
         result["partition_class_summary"] = dict(raw["partition_class_summary"])
+    if isinstance(raw.get("categorical_codebooks"), dict) and raw.get("categorical_codebooks"):
+        result["categorical_codebooks"] = dict(raw["categorical_codebooks"])
+    if isinstance(raw.get("auxiliary_class_distribution"), dict) and raw.get("auxiliary_class_distribution"):
+        result["auxiliary_class_distribution"] = dict(raw["auxiliary_class_distribution"])
     return result
 
 

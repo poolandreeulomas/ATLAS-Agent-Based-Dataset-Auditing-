@@ -168,8 +168,8 @@ def test_phase3a_components_menu_routes_phase3a_runtime():
     route = cli._phase3a_components_menu()
 
     assert route == "phase3a_runtime"
-    assert ("ATLAS Batch Runtime" in cli._last_rendered or
-            "Phase 3A Batch Runtime" in cli._last_rendered)
+    assert "ATLAS -- Debugging Components" in cli._last_rendered
+    assert "[12] Analyze Dataset" in cli._last_rendered
     assert "<available>" not in cli._last_rendered
 
 
@@ -647,7 +647,6 @@ def test_render_phase3a_runtime_run_review_uses_component_artifacts():
     assert "Review Hypothesis Generation" in cli._last_rendered
     assert "Browse Hypothesis Ranking Tree" in cli._last_rendered
     assert "Browse Router / Worker / Aggregation Tree" in cli._last_rendered
-    assert "Review Statement / Final Batch Auditor" in cli._last_rendered
     assert "View Runtime Execution Log" in cli._last_rendered
     assert "View Structured Runtime Event Stream" in cli._last_rendered
     assert "Inspect Runtime Overview" in cli._last_rendered
@@ -1185,7 +1184,7 @@ def test_run_phase3a_runtime_flow_cognitive_only_accepts_options_and_backs_out(m
     assert captured_call["execution_mode"] == "cognitive_only"
     assert captured_call["max_rounds"] == 1
     assert captured_call["enable_critic"] is False
-    expected_choices = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "B", "Q"}
+    expected_choices = {"1", "2", "3", "4", "5", "7", "8", "9", "10", "11", "12", "13", "B", "Q"}
     assert expected_choices == valid_choices_seen
 
 

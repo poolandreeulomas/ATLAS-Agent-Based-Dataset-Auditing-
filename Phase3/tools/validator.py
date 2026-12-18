@@ -114,7 +114,13 @@ def validate_tool_call_request(
                         )
                     )
 
-            if tool_name in {"feature_relation", "shortcut_analysis"} and target_scope == "feature_pair":
+            if tool_name in {
+                "feature_relation",
+                "shortcut_analysis",
+                "conditional_feature_analysis",
+                "neighborhood_consistency_analysis",
+                "subgroup_stratified_analysis",
+            } and target_scope == "feature_pair":
                 related_feature_name = input_refs.get("related_feature_name")
                 if not isinstance(related_feature_name, str) or not related_feature_name.strip():
                     errors.append(
@@ -134,8 +140,8 @@ def validate_tool_result(result: dict[str, Any]) -> dict[str, Any]:
         errors.append(_error("call_id", "call_id must be a non-empty string."))
     if not isinstance(result.get("tool_name"), str) or not result["tool_name"].strip():
         errors.append(_error("tool_name", "tool_name must be a non-empty string."))
-    if result.get("status") not in {"ok", "error"}:
-        errors.append(_error("status", "status must be 'ok' or 'error'."))
+    if result.get("status") not in {"ok", "error", "skipped"}:
+        errors.append(_error("status", "status must be 'ok', 'error', or 'skipped'."))
     if not isinstance(result.get("observations"), dict):
         errors.append(_error("observations", "observations must be a dictionary."))
     if not isinstance(result.get("evidence_refs"), list):

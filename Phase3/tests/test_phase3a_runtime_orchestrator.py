@@ -94,7 +94,6 @@ def test_run_phase3a_batch_refreshes_analysis_after_round_one_and_keeps_round_st
     ranking_calls: list[dict[str, object]] = []
     planner_order: list[str] = []
     state_manager_prior_versions: list[int] = []
-    final_auditor_calls: list[dict[str, object]] = []
     critic_calls: list[str] = []
 
     semantic_substrate = _build_semantic_substrate(batch_id)
@@ -370,40 +369,8 @@ def test_run_phase3a_batch_refreshes_analysis_after_round_one_and_keeps_round_st
             },
         }
 
-    def fake_run_final_batch_auditor(state_manager_bundle, **kwargs):
-        final_auditor_calls.append(
-            {
-                "is_final_batch": bool(kwargs.get("is_final_batch")),
-                "state_manager_bundle": dict(state_manager_bundle),
-                "batch_component_bundles": dict(kwargs.get("batch_component_bundles") or {}),
-            }
-        )
-        return {
-            "component_run": {
-                "component": "final_batch_auditor",
-                "batch_id": batch_id,
-                "status": "ok",
-                "validation_ok": True,
-                "report_committed": True,
-            },
-            "debugging_audit_report": {
-                "batch_id": batch_id,
-            },
-            "artifact_paths": {
-                "component_run_path": str(tmp_path / "final_batch_auditor" / "component_run.json"),
-            },
-        }
-
-    monkeypatch.setattr(orchestrator, "build_initial_semantic_inputs",
-                        fake_build_initial_semantic_inputs)
-    monkeypatch.setattr(orchestrator, "build_initial_analysis_context",
-                        fake_build_initial_analysis_context)
-    monkeypatch.setattr(orchestrator, "run_semantic_extraction",
-                        fake_run_semantic_extraction)
     monkeypatch.setattr(
         orchestrator, "run_investigation_analysis", fake_run_investigation_analysis)
-    monkeypatch.setattr(orchestrator, "run_final_batch_auditor",
-                        fake_run_final_batch_auditor)
     monkeypatch.setattr(
         round_executor, "run_investigation_analysis", fake_run_investigation_analysis)
     monkeypatch.setattr(
@@ -450,9 +417,6 @@ def test_run_phase3a_batch_refreshes_analysis_after_round_one_and_keeps_round_st
         "planner:round-002") < planner_order.index("state_manager:round-002")
     assert state_manager_prior_versions == [1, 2]
     assert critic_calls == []
-    assert final_auditor_calls[0]["is_final_batch"] is True
-    assert len(
-        final_auditor_calls[0]["batch_component_bundles"]["state_manager"]) == 2
     assert Path(bundle["artifact_paths"]["batch_ledger_path"]).exists()
     assert Path(bundle["artifact_paths"]["initial_state_path"]).exists()
 
@@ -745,33 +709,8 @@ def test_run_phase3a_batch_propagates_critic_guidance_to_next_round_contexts(
             },
         }
 
-    def fake_run_final_batch_auditor(state_manager_bundle, **kwargs):
-        return {
-            "component_run": {
-                "component": "final_batch_auditor",
-                "batch_id": batch_id,
-                "status": "ok",
-                "validation_ok": True,
-                "report_committed": True,
-            },
-            "debugging_audit_report": {
-                "batch_id": batch_id,
-            },
-            "artifact_paths": {
-                "component_run_path": str(tmp_path / "final_batch_auditor" / "component_run.json"),
-            },
-        }
-
-    monkeypatch.setattr(orchestrator, "build_initial_semantic_inputs",
-                        fake_build_initial_semantic_inputs)
-    monkeypatch.setattr(orchestrator, "build_initial_analysis_context",
-                        fake_build_initial_analysis_context)
-    monkeypatch.setattr(orchestrator, "run_semantic_extraction",
-                        fake_run_semantic_extraction)
     monkeypatch.setattr(
         orchestrator, "run_investigation_analysis", fake_run_investigation_analysis)
-    monkeypatch.setattr(orchestrator, "run_final_batch_auditor",
-                        fake_run_final_batch_auditor)
     monkeypatch.setattr(
         round_executor, "run_investigation_analysis", fake_run_investigation_analysis)
     monkeypatch.setattr(
@@ -882,6 +821,10 @@ def test_run_phase3a_batch_propagates_critic_guidance_to_next_round_contexts(
 
     assert bundle["component_run"]["status"] == "completed"
     assert critic_calls
+    assert critic_calls[0]["prior_round_histories"] == []
+    assert critic_calls[0]["prior_state"]["state_version"] == 1
+    assert [entry["round_id"] for entry in critic_calls[1]["prior_round_histories"]] == ["round-001"]
+    assert critic_calls[1]["prior_state"]["state_version"] > 1
     assert analysis_calls[1]["analysis_iteration_context_min"]["critic_guidance"][
         0] == "Keep the active line visible in the next interpretation pass."
     assert ranking_calls[1]["critic_guidance"][0] == "Keep allocating attention to the productive line."

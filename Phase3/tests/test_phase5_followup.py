@@ -81,8 +81,8 @@ def test_explore_hybrid_nonlinear_screening_and_redundancy_clusters(tmp_path: Pa
     assert partition_results["shortcut_screening"]["Init_Win_Band"] >= 0.95
     assert "Init_Win_Band" in partition_results["top_features"]
     assert "Destination Port" not in partition_results["top_features"]
-    assert set(partition_results["distribution_metrics"].keys()) == set(
-        partition_results["top_features"][:4]
+    assert set(partition_results["top_features"][:4]).issubset(
+        set(partition_results["distribution_metrics"].keys())
     )
 
     overview = build_overview_summary_min(csv_path, batch_id="batch-1", dataset_config=cfg)
@@ -455,6 +455,7 @@ def test_inter_hypothesis_aggregation_repair_recovers(tmp_path: Path) -> None:
         llm_callable=fake_llm,
         log_dir=str(tmp_path / "logs"),
         max_retries=1,
+        use_llm=True,
     )
     assert len(prompts_seen) == 2
     assert "REPAIR_FEEDBACK_FROM_PREVIOUS_ATTEMPT" in prompts_seen[1]

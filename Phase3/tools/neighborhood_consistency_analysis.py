@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 from sklearn.model_selection import StratifiedShuffleSplit
 from sklearn.neighbors import NearestNeighbors
+from sklearn.preprocessing import StandardScaler
 
 from data.dataset_config import DatasetConfig
 from data.validation import (
@@ -42,17 +43,20 @@ def _neighborhood_analysis_enabled() -> bool:
 def _compute_neighborhood_metrics(
     df: pd.DataFrame,
     *,
-    feature_name: str,
+    feature_names: list[str],
     label_column: str,
     normal_labels: list[str],
     attack_labels: list[str],
     attack_label_mode: str,
 ) -> dict[str, Any]:
-    feature_values = pd.to_numeric(
-        df[feature_name], errors="coerce").to_numpy(dtype=float)
+    cols = [str(f) for f in feature_names]
+    numeric_cols = [
+        pd.to_numeric(df[col], errors="coerce").to_numpy(dtype=float)
+        for col in cols
+    ]
+    mat = np.column_stack(numeric_cols)
     label_series = df[label_column]
-    valid_mask = np.isfinite(
-        feature_values) & label_series.notna().to_numpy(dtype=bool)
+    valid_mask = np.all(np.isfinite(mat), axis=1) & label_series.notna().to_numpy(dtype=bool)
 
     retained_rows = int(valid_mask.sum())
     if retained_rows < 6:
@@ -60,7 +64,7 @@ def _compute_neighborhood_metrics(
             "Neighborhood consistency analysis requires at least 6 finite labeled rows."
         )
 
-    x = feature_values[valid_mask].reshape(-1, 1)
+    x_raw = mat[valid_mask]
     y = build_attack_mask(
         label_series[valid_mask],
         normal_labels,
@@ -78,29 +82,37 @@ def _compute_neighborhood_metrics(
             splitter = StratifiedShuffleSplit(
                 n_splits=1, train_size=max_analyzed_rows, random_state=42
             )
-            sample_idx, _ = next(splitter.split(x, y))
+            sample_idx, _ = next(splitter.split(x_raw, y))
         else:
             rng_sample = np.random.default_rng(42)
             sample_idx = rng_sample.choice(retained_rows, size=max_analyzed_rows, replace=False)
-        x = x[sample_idx]
+        x_raw = x_raw[sample_idx]
         y = y[sample_idx]
 
     # Deterministic permutation to break row-order bias on identical feature value ties
     rng_perm = np.random.default_rng(42)
-    perm = rng_perm.permutation(len(x))
-    x = x[perm]
+    perm = rng_perm.permutation(len(x_raw))
+    x_raw = x_raw[perm]
     y = y[perm]
 
-    analyzed_rows = int(len(x))
+    analyzed_rows = int(len(x_raw))
     neighbor_count = min(5, analyzed_rows - 1)
     if neighbor_count < 1:
         raise DatasetValidationError(
             "Neighborhood consistency analysis requires at least one neighbor per row."
         )
 
+    # Standardize when multivariate so scales are comparable; keep 1D unchanged
+    if x_raw.shape[1] > 1:
+        x_knn = StandardScaler().fit_transform(x_raw)
+        mode = "multivariate"
+    else:
+        x_knn = x_raw
+        mode = "univariate"
+
     model = NearestNeighbors(n_neighbors=neighbor_count + 1)
-    model.fit(x)
-    _, indices = model.kneighbors(x)
+    model.fit(x_knn)
+    _, indices = model.kneighbors(x_knn)
     neighbor_indices = indices[:, 1:]
 
     agreement = (y[neighbor_indices] == y[:, None]).mean(axis=1)
@@ -119,18 +131,26 @@ def _compute_neighborhood_metrics(
 
     duplicate_conflict_rows = 0
     duplicate_rows = 0
-    for _, group in pd.DataFrame({"value": x[:, 0], "label": y}).groupby("value"):
-        if len(group) < 2:
-            continue
-        duplicate_rows += int(len(group))
-        if group["label"].nunique() > 1:
-            duplicate_conflict_rows += int(len(group))
+    dup_df = pd.DataFrame(x_raw, columns=[f"v{i}" for i in range(x_raw.shape[1])])
+    dup_df["_label"] = y
+    key_hashes = pd.util.hash_pandas_object(dup_df.iloc[:, :-1], index=False)
+    dup_grouped = pd.DataFrame({"_h": key_hashes.to_numpy(), "_lbl": y}).groupby("_h", sort=False)["_lbl"].agg(["size", "nunique"])
+    dup_only = dup_grouped[dup_grouped["size"] >= 2]
+    if not dup_only.empty:
+        duplicate_rows = int(dup_only["size"].sum())
+        conflicting = dup_only[dup_only["nunique"] > 1]
+        if not conflicting.empty:
+            duplicate_conflict_rows = int(conflicting["size"].sum())
+
     duplicate_conflict_rate = float(
         duplicate_conflict_rows / analyzed_rows) if analyzed_rows else 0.0
     duplicate_cluster_rate = float(
         duplicate_rows / analyzed_rows) if analyzed_rows else 0.0
 
     return {
+        "mode": mode,
+        "feature_space_dim": int(x_raw.shape[1]),
+        "features_used": cols,
         "neighbor_count": neighbor_count,
         "retained_rows": retained_rows,
         "analyzed_rows": analyzed_rows,
@@ -153,8 +173,9 @@ def neighborhood_consistency_analysis(
     dataset_frame: pd.DataFrame | None = None,
     valid_numeric_features: list[str] | None = None,
     step: Any | None = None,
+    related_feature_name: str | None = None,
 ) -> dict[str, Any]:
-    """Measure local label-topology consistency along one numeric feature."""
+    """Measure local label-topology consistency along one feature or a standardized multivariate subspace."""
     if not _neighborhood_analysis_enabled():
         return {
             "ok": True,
@@ -176,12 +197,39 @@ def neighborhood_consistency_analysis(
         feature_name = validate_feature_name(
             feature_name, resolved_valid_features)
 
+        feature_list = [feature_name]
+        display_name = feature_name
+        if related_feature_name is not None:
+            rel_str = str(related_feature_name).strip()
+            if rel_str == "__multivariate__":
+                corr_matrix = get_or_cache(
+                    df,
+                    "feature_relation::corr_matrix",
+                    lambda: df[resolved_valid_features].corr(numeric_only=True),
+                )
+                partners: list[tuple[float, str]] = []
+                for other in resolved_valid_features:
+                    if other == feature_name:
+                        continue
+                    v = corr_matrix.loc[feature_name, other]
+                    if pd.notna(v) and np.isfinite(float(v)):
+                        partners.append((abs(float(v)), other))
+                partners.sort(key=lambda item: (-item[0], item[1]))
+                feature_list.extend([name for _, name in partners[:4]])
+                display_name = f"{feature_name}|__multivariate__"
+            elif rel_str:
+                partner = validate_feature_name(rel_str, resolved_valid_features)
+                if partner != feature_name:
+                    feature_list.append(partner)
+                    display_name = f"{feature_name}|{partner}"
+
+        cache_key = f"neighborhood_consistency_analysis::{'|'.join(feature_list)}"
         metrics = get_or_cache(
             df,
-            f"neighborhood_consistency_analysis::{feature_name}",
+            cache_key,
             lambda: _compute_neighborhood_metrics(
                 df,
-                feature_name=feature_name,
+                feature_names=feature_list,
                 label_column=cfg.label_column,
                 normal_labels=cfg.normal_labels,
                 attack_labels=cfg.attack_labels,
@@ -211,14 +259,17 @@ def neighborhood_consistency_analysis(
 
         return build_success_result(
             tool_name="neighborhood_consistency_analysis",
-            feature_name=feature_name,
+            feature_name=display_name,
             value=inconsistency_rate,
             signals=signals,
             metrics=metrics,
             support=build_support(df, cfg.label_column),
             step=step,
-            meta={"dataset_path": str(dataset_path),
-                  "label_column": cfg.label_column},
+            meta={
+                "dataset_path": str(dataset_path),
+                "label_column": cfg.label_column,
+                "features_used": feature_list,
+            },
         )
     except InvalidFeatureNameError as exc:
         return build_error_result(

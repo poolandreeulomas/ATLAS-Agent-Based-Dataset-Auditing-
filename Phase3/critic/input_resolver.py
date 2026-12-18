@@ -6,6 +6,7 @@ from typing import Any
 
 from state.store import get_interpretive_hypothesis
 from state_manager.state_loader import load_canonical_batch_state
+from tools.registry import get_tool_capability_records
 
 
 _REF_KEYS = {
@@ -832,28 +833,91 @@ def _build_active_hypothesis_gaps(state: Any) -> list[dict[str, Any]]:
     return active_gaps
 
 
+def _iter_prior_rounds(
+    prior_round_histories: list[dict[str, Any]] | None,
+    current_round_id: str,
+) -> list[dict[str, Any]]:
+    """Yield unique prior round records in order, excluding the active round."""
+    items: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in prior_round_histories or []:
+        if not isinstance(item, dict):
+            continue
+        prior_round_id = str(item.get("round_id") or "").strip()
+        if not prior_round_id or prior_round_id == current_round_id or prior_round_id in seen:
+            continue
+        seen.add(prior_round_id)
+        items.append(item)
+    return items
+
+
 def _build_investigation_history(
     *,
     round_id: str,
     selected_hypothesis_ids: list[str],
     state_manager_bundle: dict[str, Any],
+    prior_state: dict[str, Any] | None = None,
+    prior_round_histories: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
+    """Build cumulative round history ending with the active round's state versions."""
     component_run = dict(state_manager_bundle.get("component_run", {}) or {})
     start_state_version = _int_value(
-        component_run.get("previous_state_version"), default=0)
+        (prior_state or {}).get("state_version"),
+        default=_int_value(component_run.get("previous_state_version"), default=0),
+    )
     end_state_version = _int_value(
-        component_run.get("new_state_version"), default=0)
-    if end_state_version == 0:
-        end_state_version = _int_value(dict(state_manager_bundle.get(
-            "updated_batch_state", {}) or {}).get("state_version"), default=0)
-    return [
+        dict(state_manager_bundle.get("updated_batch_state", {}) or {}).get("state_version"),
+        default=_int_value(component_run.get("new_state_version"), default=0),
+    )
+    history = [
+        {
+            "round_id": str(item.get("round_id") or "").strip(),
+            "selected_hypothesis_ids": _string_list(item.get("selected_hypothesis_ids")),
+            "state_version_start": _int_value(item.get("state_version_start"), default=0),
+            "state_version_end": _int_value(item.get("state_version_end"), default=0),
+        }
+        for item in _iter_prior_rounds(prior_round_histories, round_id)
+    ]
+    history.append(
         {
             "round_id": round_id,
             "selected_hypothesis_ids": list(selected_hypothesis_ids),
             "state_version_start": start_state_version,
             "state_version_end": end_state_version,
         }
-    ]
+    )
+    return history
+
+
+def _build_ranking_history(
+    *,
+    round_id: str,
+    candidate_hypothesis_ids: list[str],
+    selected_hypothesis_ids: list[str],
+    prior_round_histories: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Build cumulative candidate-vs-selected ranking history across rounds."""
+    history = []
+    for item in _iter_prior_rounds(prior_round_histories, round_id):
+        prior_selected = _string_list(item.get("selected_hypothesis_ids"))
+        prior_candidates = _string_list(item.get("candidate_hypothesis_ids")) or list(
+            dict.fromkeys([*candidate_hypothesis_ids, *prior_selected])
+        )
+        history.append(
+            {
+                "round_id": str(item.get("round_id") or "").strip(),
+                "candidate_hypothesis_ids": prior_candidates,
+                "selected_hypothesis_ids": prior_selected,
+            }
+        )
+    history.append(
+        {
+            "round_id": round_id,
+            "candidate_hypothesis_ids": list(candidate_hypothesis_ids),
+            "selected_hypothesis_ids": list(selected_hypothesis_ids),
+        }
+    )
+    return history
 
 
 def _build_investigation_outcomes(
@@ -861,6 +925,7 @@ def _build_investigation_outcomes(
     round_id: str,
     selected_hypothesis_ids: list[str],
     state: Any,
+    prior_state: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     outcomes: list[dict[str, Any]] = []
     if not hasattr(state, "interpretive_hypotheses"):
@@ -871,21 +936,102 @@ def _build_investigation_outcomes(
         for hypothesis in getattr(state, "interpretive_hypotheses", []) or []
         if hasattr(hypothesis, "to_dict") and str(hypothesis.to_dict().get("hypothesis_id", "") or "").strip()
     }
+    prior_by_id = {
+        str(item.get("hypothesis_id", "") or "").strip(): item
+        for item in (prior_state or {}).get("interpretive_hypotheses", []) or []
+        if isinstance(item, dict) and str(item.get("hypothesis_id", "") or "").strip()
+    }
     for hypothesis_id in selected_hypothesis_ids:
         hypothesis_dict = by_id.get(hypothesis_id, {})
         if not hypothesis_dict:
             continue
+        post_revision = _int_value(hypothesis_dict.get("revision_count"), default=0)
+        post_findings = _string_list(hypothesis_dict.get("merged_findings"))
+        post_gaps = _string_list(hypothesis_dict.get("open_gaps"))
+
+        prior_hypothesis = prior_by_id.get(hypothesis_id)
+        if prior_hypothesis is not None:
+            prior_revision = _int_value(prior_hypothesis.get("revision_count"), default=0)
+            prior_findings = _string_list(prior_hypothesis.get("merged_findings"))
+            prior_gaps = _string_list(prior_hypothesis.get("open_gaps"))
+            revision_delta = max(0, post_revision - prior_revision)
+            new_findings_count = max(0, len(post_findings) - len(prior_findings))
+            post_gap_set = set(post_gaps)
+            resolved_gaps_count = sum(1 for gap in prior_gaps if gap not in post_gap_set)
+        else:
+            revision_delta = post_revision
+            new_findings_count = len(post_findings)
+            resolved_gaps_count = 0
+
         outcomes.append(
             {
                 "round_id": round_id,
                 "hypothesis_id": hypothesis_id,
-                "revision_delta": _int_value(hypothesis_dict.get("revision_count"), default=0),
-                "new_findings_count": len(_string_list(hypothesis_dict.get("merged_findings"))),
-                "resolved_gaps_count": 0,
+                "revision_delta": revision_delta,
+                "new_findings_count": new_findings_count,
+                "resolved_gaps_count": resolved_gaps_count,
                 "state_change_summary": str(hypothesis_dict.get("summary", "") or ""),
             }
         )
     return outcomes
+
+
+def _build_process_coverage_summary(
+    *,
+    hypothesis_universe: list[dict[str, Any]],
+    ranking_history: list[dict[str, Any]],
+    worker_bundles: list[dict[str, Any]],
+    module_behavior_summaries: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Summarize cumulative hypothesis selection frequency and worker tool/feature focus."""
+    all_ids = [
+        str(item.get("hypothesis_id") or "").strip()
+        for item in hypothesis_universe
+        if isinstance(item, dict) and str(item.get("hypothesis_id") or "").strip()
+    ]
+    selection_counts: dict[str, int] = {hid: 0 for hid in all_ids}
+    for entry in ranking_history:
+        for hid in entry.get("selected_hypothesis_ids") or []:
+            selection_counts[hid] = selection_counts.get(hid, 0) + 1
+
+    tool_counts: dict[str, int] = {}
+    feature_counts: dict[str, int] = {}
+    for bundle in worker_bundles:
+        for event in bundle.get("tool_events") or []:
+            if not isinstance(event, dict):
+                continue
+            tool_name = str(event.get("tool_name") or "").strip()
+            if tool_name:
+                tool_counts[tool_name] = tool_counts.get(tool_name, 0) + 1
+            action = event.get("action") if isinstance(event.get("action"), dict) else {}
+            raw_out = event.get("raw_tool_output") if isinstance(event.get("raw_tool_output"), dict) else {}
+            feature_name = str(action.get("feature_name") or raw_out.get("feature_name") or "").strip()
+            if feature_name and feature_name != "__dataset__":
+                feature_counts[feature_name] = feature_counts.get(feature_name, 0) + 1
+
+    summary: dict[str, Any] = {
+        "rounds_observed": len(ranking_history),
+        "selection_counts": selection_counts,
+        "never_selected_hypothesis_ids": [hid for hid, cnt in selection_counts.items() if cnt == 0],
+        "repeatedly_selected_hypothesis_ids": [hid for hid, cnt in selection_counts.items() if cnt >= 2],
+    }
+    if worker_bundles:
+        admitted_tools = sorted(get_tool_capability_records().keys())
+        summary["tool_counts_by_name"] = dict(sorted(tool_counts.items()))
+        summary["unused_tools"] = [name for name in admitted_tools if tool_counts.get(name, 0) == 0]
+        if feature_counts:
+            summary["top_features_touched"] = [
+                {"feature_name": name, "calls": count}
+                for name, count in sorted(feature_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:5]
+            ]
+    module_warnings = {
+        str(entry.get("module_name") or ""): list(entry.get("warning_signals") or [])
+        for entry in module_behavior_summaries
+        if isinstance(entry, dict) and entry.get("warning_signals")
+    }
+    if module_warnings:
+        summary["module_warnings"] = module_warnings
+    return summary
 
 
 def build_critic_context(
@@ -893,6 +1039,8 @@ def build_critic_context(
     *,
     is_final_round: bool = False,
     round_component_bundles: dict[str, Any] | None = None,
+    prior_state: dict[str, Any] | None = None,
+    prior_round_histories: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     raw = state_manager_bundle if isinstance(
         state_manager_bundle, dict) else {}
@@ -1076,21 +1224,29 @@ def build_critic_context(
         round_id=round_id,
         selected_hypothesis_ids=selected_hypothesis_ids,
         state_manager_bundle=raw,
+        prior_state=prior_state,
+        prior_round_histories=prior_round_histories,
     )
-    ranking_history = [
-        {
-            "round_id": round_id,
-            "candidate_hypothesis_ids": list(candidate_hypothesis_ids),
-            "selected_hypothesis_ids": list(selected_hypothesis_ids),
-        }
-    ]
+    ranking_history = _build_ranking_history(
+        round_id=round_id,
+        candidate_hypothesis_ids=candidate_hypothesis_ids,
+        selected_hypothesis_ids=selected_hypothesis_ids,
+        prior_round_histories=prior_round_histories,
+    )
     investigation_outcomes = _build_investigation_outcomes(
         round_id=round_id,
         selected_hypothesis_ids=selected_hypothesis_ids,
         state=canonical_state,
+        prior_state=prior_state,
     )
     active_hypothesis_gaps = _build_active_hypothesis_gaps(
         canonical_state) if canonical_state is not None else []
+    process_coverage_summary = _build_process_coverage_summary(
+        hypothesis_universe=hypothesis_universe,
+        ranking_history=ranking_history,
+        worker_bundles=worker_bundles,
+        module_behavior_summaries=module_behavior_summaries,
+    )
 
     critic_input_min = {
         "batch_id": batch_id,
@@ -1108,6 +1264,7 @@ def build_critic_context(
         "refined_state_summary": refined_state_summary,
         "module_behavior_summaries": module_behavior_summaries,
         "process_signal_summary": process_signal_summary,
+        "process_coverage_summary": process_coverage_summary,
         "known_evidence_refs": sorted(known_evidence_refs),
         "source_state_manager_run_path": str(artifact_paths.get("component_run_path", "") or ""),
     }

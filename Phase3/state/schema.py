@@ -222,6 +222,7 @@ class CanonicalBatchState:
     structural_substrate: Dict[str, Any] = field(default_factory=dict)
     interpretive_hypotheses: List[InterpretiveHypothesis] = field(default_factory=list)
     revision_log: List[StateRevisionRecord] = field(default_factory=list)
+    verified_metrics_digest: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         return _ensure_json_primitive(asdict(self))
@@ -260,4 +261,5 @@ class CanonicalBatchState:
             structural_substrate=dict(payload.get("structural_substrate", {}) or {}),
             interpretive_hypotheses=hypotheses,
             revision_log=revisions,
+            verified_metrics_digest=dict(payload.get("verified_metrics_digest", {}) or {}),
         )

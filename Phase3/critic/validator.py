@@ -329,6 +329,7 @@ def validate_critic_input_bundle(
                 _error(field_name, f"{field_name} must be a non-empty list."))
             return []
         normalized_items: list[dict[str, Any]] = []
+        seen_round_ids: set[str] = set()
         for index, item in enumerate(items):
             field_prefix = f"{field_name}[{index}]"
             if not isinstance(item, dict):
@@ -343,10 +344,16 @@ def validate_critic_input_bundle(
             if not _is_non_empty_string(round_value):
                 errors.append(
                     _error(f"{field_prefix}.round_id", "round_id must be a non-empty string."))
-            elif str(round_value).strip() != expected_round_id:
-                errors.append(_error(
-                    f"{field_prefix}.round_id", f"round_id must match '{expected_round_id}'."))
+            else:
+                normalized_round_id = str(round_value).strip()
+                if normalized_round_id in seen_round_ids:
+                    errors.append(_error(
+                        f"{field_prefix}.round_id", f"Duplicate round_id '{normalized_round_id}'."))
+                seen_round_ids.add(normalized_round_id)
             normalized_items.append(item)
+        if expected_round_id and seen_round_ids and expected_round_id not in seen_round_ids:
+            errors.append(_error(
+                field_name, f"{field_name} must include current round '{expected_round_id}'."))
         return normalized_items
 
     investigation_history = _validate_history_list(

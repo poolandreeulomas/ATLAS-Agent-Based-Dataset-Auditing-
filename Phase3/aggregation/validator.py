@@ -134,10 +134,12 @@ def _extract_ungrounded_prose_refs(
 def _repair_structured_findings(
     raw_findings: Any,
     known_evidence_ids: set[str] | None,
-) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
-    cleaned: list[dict[str, Any]] = []
+) -> tuple[list[dict[str, Any]], list[str], list[dict[str, str]]]:
+    kept_valid: list[dict[str, Any]] = []
+    uncited_texts: list[str] = []
     seen_texts: set[str] = set()
     pruned_ids: list[str] = []
+    all_entries: list[dict[str, Any]] = []
     for item in raw_findings:
         if not isinstance(item, dict):
             continue
@@ -156,19 +158,32 @@ def _repair_structured_findings(
                 continue
             if norm_eid not in kept_ids:
                 kept_ids.append(norm_eid)
-        cleaned.append({"text": text, "evidence_ids": kept_ids})
-    actions = (
-        [
+        entry = {"text": text, "evidence_ids": kept_ids}
+        all_entries.append(entry)
+        if known_evidence_ids is None or kept_ids:
+            kept_valid.append(entry)
+        else:
+            uncited_texts.append(text)
+
+    actions: list[dict[str, str]] = []
+    if pruned_ids:
+        actions.append(
             {
                 "field": "merged_findings",
                 "action": "prune_unknown_evidence_ids",
                 "reason": f"Removed ungrounded evidence_ids: {sorted(set(pruned_ids))}.",
             }
-        ]
-        if pruned_ids
-        else []
-    )
-    return cleaned, actions
+        )
+    if kept_valid and uncited_texts:
+        actions.append(
+            {
+                "field": "merged_findings",
+                "action": "relocate_uncited_findings_to_open_gaps",
+                "reason": f"Moved {len(uncited_texts)} uncited limitation/finding item(s) out of merged_findings into open_gaps.",
+            }
+        )
+        return kept_valid, uncited_texts, actions
+    return all_entries, [], actions
 
 
 def repair_aggregation_handoff(
@@ -183,8 +198,9 @@ def repair_aggregation_handoff(
 
     repaired["update_focus"] = _normalize_text(repaired.get("update_focus"))
 
+    relocated_gaps: list[str] = []
     if isinstance(repaired.get("merged_findings"), list):
-        repaired["merged_findings"], finding_actions = _repair_structured_findings(
+        repaired["merged_findings"], relocated_gaps, finding_actions = _repair_structured_findings(
             repaired["merged_findings"],
             known_evidence_ids,
         )
@@ -209,6 +225,15 @@ def repair_aggregation_handoff(
                 }
             )
         repaired[field_name] = normalized_items
+
+    if relocated_gaps:
+        existing_gaps = list(repaired.get("open_gaps") or []) if isinstance(repaired.get("open_gaps"), list) else []
+        existing_norm = {g.lower() for g in existing_gaps}
+        for gap_text in relocated_gaps:
+            if gap_text.lower() not in existing_norm:
+                existing_gaps.append(gap_text)
+                existing_norm.add(gap_text.lower())
+        repaired["open_gaps"] = existing_gaps
 
     return {"repaired_output": repaired, "repair_actions": repair_actions}
 
@@ -407,6 +432,8 @@ def _validate_structured_findings(
         ))
 
     total_valid_ids = 0
+    valid_finding_items = 0
+    empty_id_indices: list[int] = []
     unknown_id_entries: list[tuple[int, str]] = []
     for index, item in enumerate(raw_merged_findings):
         extra_keys = sorted(set(item.keys()) - {"text", "evidence_ids"})
@@ -417,7 +444,8 @@ def _validate_structured_findings(
                 severity=ValidationSeverity.FATAL,
             ))
         text_val = item.get("text")
-        if not _is_non_empty_string(text_val):
+        has_valid_text = _is_non_empty_string(text_val)
+        if not has_valid_text:
             errors.append(_issue(
                 f"merged_findings[{index}].text",
                 "Finding text must be a non-empty string.",
@@ -435,18 +463,28 @@ def _validate_structured_findings(
             ))
             ev_ids = []
         elif known_evidence_ids and not ev_ids:
-            errors.append(_issue(
-                f"merged_findings[{index}].evidence_ids",
-                "Each merged finding requires at least one evidence_id.",
-                severity=ValidationSeverity.FATAL,
-            ))
+            empty_id_indices.append(index)
+
+        item_valid_ids = 0
         for eid in ev_ids:
             norm_eid = str(eid).strip()
             if known_evidence_ids and norm_eid not in known_evidence_ids:
                 unknown_id_entries.append((index, norm_eid))
             else:
+                item_valid_ids += 1
                 total_valid_ids += 1
                 collected_ids.append(norm_eid)
+        if has_valid_text and item_valid_ids > 0:
+            valid_finding_items += 1
+
+    if empty_id_indices:
+        empty_sev = ValidationSeverity.REPAIRABLE if valid_finding_items > 0 else ValidationSeverity.FATAL
+        for idx in empty_id_indices:
+            errors.append(_issue(
+                f"merged_findings[{idx}].evidence_ids",
+                "Each merged finding requires at least one evidence_id.",
+                severity=empty_sev,
+            ))
 
     if unknown_id_entries:
         sev = ValidationSeverity.REPAIRABLE if total_valid_ids > 0 else ValidationSeverity.FATAL

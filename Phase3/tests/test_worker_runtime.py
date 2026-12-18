@@ -159,6 +159,7 @@ def test_run_worker_returns_valid_bundle_and_artifacts(tmp_path: Path):
         llm_callable=lambda prompt_text: next(responses),
         model_name="gpt-4.1-mini",
         log_dir=str(tmp_path / "worker_runs"),
+        step_protocol="legacy_staged",
     )
 
     assert bundle["component_run"]["status"] == "ok"
@@ -185,10 +186,6 @@ def test_run_worker_repairs_one_invalid_action_before_completion(tmp_path: Path)
     dataset_path = _write_dataset(tmp_path)
     responses = iter(
         [
-            _continue_response(
-                "The task remains unresolved after the first local pass."),
-            _continue_response(
-                "The second reasoning step identifies one promising local verification route."),
             _action_response(
                 "This first proposed action is intentionally invalid to exercise repair.",
                 {
@@ -207,7 +204,7 @@ def test_run_worker_repairs_one_invalid_action_before_completion(tmp_path: Path)
                 },
             ),
             _finish_response(
-                evidence_refs=["task-hyp-1-1_step_03"],
+                evidence_refs=["task-hyp-1-1_step_01"],
                 status="partial",
                 findings=[
                     "The dependency pair still produced local relation evidence after the first invalid step was corrected."
@@ -239,10 +236,6 @@ def test_run_worker_executes_non_relation_action_classes(tmp_path: Path):
     dataset_path = _write_dataset(tmp_path)
     responses = iter(
         [
-            _continue_response(
-                "The first local pass keeps the shortcut question active."),
-            _continue_response(
-                "The second local pass isolates one feature-level shortcut check."),
             _action_response(
                 "A shortcut-oriented bounded action is appropriate before final synthesis.",
                 {
@@ -252,7 +245,7 @@ def test_run_worker_executes_non_relation_action_classes(tmp_path: Path):
                 },
             ),
             _finish_response(
-                evidence_refs=["task-hyp-1-1_step_03"],
+                evidence_refs=["task-hyp-1-1_step_01"],
                 findings=[
                     "The local shortcut signal ran successfully for the selected feature."],
             ),
@@ -280,10 +273,6 @@ def test_run_worker_executes_multiple_actions_in_one_action_window(tmp_path: Pat
     dataset_path = _write_dataset(tmp_path)
     responses = iter(
         [
-            _continue_response(
-                "The first local pass highlights both a relation check and a shortcut check."),
-            _continue_response(
-                "The second local pass confirms both checks remain bounded and useful."),
             json.dumps(
                 {
                     "decision": "action",
@@ -305,8 +294,8 @@ def test_run_worker_executes_multiple_actions_in_one_action_window(tmp_path: Pat
             ),
             _finish_response(
                 evidence_refs=[
-                    "task-hyp-1-1_step_03_call_01",
-                    "task-hyp-1-1_step_03_call_02",
+                    "task-hyp-1-1_step_01_call_01",
+                    "task-hyp-1-1_step_01_call_02",
                 ],
                 findings=[
                     "The relation and shortcut checks both completed inside the same bounded action window."
@@ -328,8 +317,8 @@ def test_run_worker_executes_multiple_actions_in_one_action_window(tmp_path: Pat
     assert bundle["component_run"]["status"] == "ok"
     assert bundle["validation_report"]["ok"] is True
     assert len(bundle["tool_events"]) == 2
-    assert bundle["tool_events"][0]["call_id"] == "task-hyp-1-1_step_03_call_01"
-    assert bundle["tool_events"][1]["call_id"] == "task-hyp-1-1_step_03_call_02"
+    assert bundle["tool_events"][0]["call_id"] == "task-hyp-1-1_step_01_call_01"
+    assert bundle["tool_events"][1]["call_id"] == "task-hyp-1-1_step_01_call_02"
 
 
 def test_run_worker_rejects_invalid_runtime_refs_before_calling_llm(tmp_path: Path):
@@ -367,10 +356,6 @@ def test_run_worker_does_not_commit_invalid_result_after_partial_execution(tmp_p
     dataset_path = _write_dataset(tmp_path)
     responses = iter(
         [
-            _continue_response(
-                "The first local reasoning step still needs a direct relation check."),
-            _continue_response(
-                "The second reasoning step confirms the relation check is the right bounded action."),
             _action_response(
                 "A local relation check is required before attempting synthesis.",
                 {

@@ -101,6 +101,7 @@ def build_normalized_inputs(
     verified_tool_metrics: dict[str, Any] | None = None,
     planner_strategy: dict[str, Any] | None = None,
     worker_tasks: list[dict[str, Any]] | None = None,
+    batch_evidence_store: Any | None = None,
 ) -> dict[str, Any]:
     raw = worker_result_set if isinstance(worker_result_set, dict) else {}
     expected_task_ids_list = sorted({task_id for task_id in (_string_list(expected_task_ids) if expected_task_ids else [])})
@@ -116,14 +117,14 @@ def build_normalized_inputs(
     expected_task_id_set = set(expected_task_ids_list)
 
     resolved_metrics: dict[str, Any] = dict(verified_tool_metrics or {})
-    if verified_tool_metrics is None and source_run_dirs:
+    if verified_tool_metrics is None and (source_run_dirs or batch_evidence_store is not None):
         cited_by_task = {
             r.get("task_id", ""): set(r.get("evidence_refs", []))
             for r in worker_results
             if r.get("task_id")
         }
         all_cited = {ref for refs in cited_by_task.values() for ref in refs}
-        for run_dir in source_run_dirs:
+        for run_dir in (source_run_dirs or []):
             if not str(run_dir).strip():
                 continue
             try:
@@ -134,6 +135,10 @@ def build_normalized_inputs(
             tid = _string_value(wr.get("task_id"))
             cited = cited_by_task.get(tid, all_cited)
             resolved_metrics.update(_extract_verified_tool_metrics_from_bundle(bundle, cited))
+        if batch_evidence_store is not None and all_cited:
+            missing_cited = all_cited - set(resolved_metrics.keys())
+            if missing_cited:
+                resolved_metrics.update(batch_evidence_store.lookup_metrics_for_call_ids(missing_cited))
 
     strategy = dict(planner_strategy or {}) if isinstance(planner_strategy, dict) else {}
     task_context = [

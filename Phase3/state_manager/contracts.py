@@ -18,6 +18,18 @@ VALID_HYPOTHESIS_STATUSES = {
     "merged",
     "partially_absorbed",
     "uncertain",
+    "supported",
+    "refuted",
+    "closed_partial",
+    "uncertain_unobservable",
+}
+
+TERMINAL_HYPOTHESIS_STATUSES = {
+    "supported",
+    "refuted",
+    "closed_partial",
+    "uncertain_unobservable",
+    "merged",
 }
 
 

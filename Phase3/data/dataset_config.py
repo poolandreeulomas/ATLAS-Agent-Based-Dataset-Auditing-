@@ -20,6 +20,7 @@ class DatasetConfig:
     # Allowed values: "non_normal", "explicit_attack_labels"
     attack_label_mode: str = "non_normal"
     ignored_columns: list[str] = field(default_factory=list)
+    auxiliary_stratification_columns: list[str] = field(default_factory=list)
     non_numeric_policy: str = "encode_metadata"
     # When enabled, strips leading/trailing whitespace from all column names.
     strip_column_names: bool = True
@@ -49,6 +50,7 @@ DATASET_CONFIGS: dict[str, DatasetConfig] = {
         attack_labels=["1"],
         attack_label_mode="explicit_attack_labels",
         ignored_columns=["id", "attack_cat"],
+        auxiliary_stratification_columns=["attack_cat"],
         non_numeric_policy="encode_metadata",
         strip_column_names=True,
         delimiter=",",
@@ -105,6 +107,7 @@ def create_custom_dataset_config(
     attack_labels: list[str] | None = None,
     attack_label_mode: str = "non_normal",
     ignored_columns: list[str] | None = None,
+    auxiliary_stratification_columns: list[str] | None = None,
     non_numeric_policy: str = "encode_metadata",
     strip_column_names: bool = True,
     delimiter: str | None = None,
@@ -136,6 +139,7 @@ def create_custom_dataset_config(
         attack_labels=attacks,
         attack_label_mode=attack_label_mode,
         ignored_columns=list(ignored_columns or []),
+        auxiliary_stratification_columns=list(auxiliary_stratification_columns or []),
         non_numeric_policy=non_numeric_policy,
         strip_column_names=strip_column_names,
         delimiter=delimiter,

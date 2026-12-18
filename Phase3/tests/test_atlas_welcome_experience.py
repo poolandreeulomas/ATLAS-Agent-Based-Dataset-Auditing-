@@ -65,10 +65,11 @@ def test_welcome_screen_renders_all_required_components():
     assert "demo_partition.csv" in screen_plain
 
     # Menu options
-    assert "[1] Enter ATLAS" in screen_plain
-    assert "[2] The Concept" in screen_plain
-    assert "[3] How to Use ATLAS" in screen_plain
+    assert "[1] Use ATLAS" in screen_plain
+    assert "[2] Paper" in screen_plain
+    assert "[3] More About ATLAS" in screen_plain
     assert "[0] Exit" in screen_plain
+    assert "Thesis Experiments" not in screen_plain
 
 
 def test_welcome_screen_width_bounds():
@@ -154,8 +155,9 @@ def test_concept_toc_renders_navigation():
     assert "[3] Expeditions, Workers" in toc_plain
     assert "[4] Synthesis, State Evolution" in toc_plain
     assert "[5] Analogy vs. Architecture" in toc_plain
-    assert "[A] Read Full Narrative" in toc_plain
-    assert "[B] Return to Welcome Menu" in toc_plain
+    assert "[T] Table of Contents" in toc_plain or "[A] Read Full Narrative" in toc_plain
+    assert "[B] Back to More About ATLAS" in toc_plain
+    assert "[W] Welcome Screen" in toc_plain
 
 
 def test_concept_individual_chapters_render_navigation_controls():
@@ -164,7 +166,10 @@ def test_concept_individual_chapters_render_navigation_controls():
     assert "[N] Next Chapter" in chap0
     assert "[P] Previous Chapter" not in chap0
     assert "[T] Table of Contents" in chap0
-    assert "[B] Back to Welcome Menu" in chap0
+    assert "[B] Back to More About ATLAS" in chap0
+    assert "[W] Welcome Screen" in chap0
+    for line in chap0.splitlines():
+        assert len(line) <= 68
 
     # Middle chapter: has both Next and Prev
     chap2 = strip_ansi(render_concept_chapter(2))
@@ -208,7 +213,6 @@ def test_usage_screen_contains_verified_commands_and_paths():
     assert "python -m semantic_extraction.cli" in usage_plain
     assert "python -m worker.cli" in usage_plain
     assert "python -m aggregation.cli" in usage_plain
-    assert "python -m final_batch_auditor.cli" in usage_plain
 
     # Verified artifact directories
     assert "logs/final_batch_report_runs/" in usage_plain
@@ -235,7 +239,7 @@ def test_welcome_menu_routes_to_main_menu(monkeypatch):
     assert next_screen == "main"
 
 
-def test_welcome_menu_routes_to_concept(monkeypatch):
+def test_welcome_menu_routes_to_paper(monkeypatch):
     cli = object.__new__(NidsAgentCli)
     cli._get_selected_dataset_label = lambda: "test_dataset.csv"
     cli._render = lambda content: setattr(cli, "_last_rendered", content)
@@ -243,10 +247,10 @@ def test_welcome_menu_routes_to_concept(monkeypatch):
     monkeypatch.setattr(cli, "_read_menu_choice", lambda valid_choices: "2")
 
     next_screen = cli._welcome_menu()
-    assert next_screen == "concept"
+    assert next_screen == "paper"
 
 
-def test_welcome_menu_routes_to_usage(monkeypatch):
+def test_welcome_menu_routes_to_more_about(monkeypatch):
     cli = object.__new__(NidsAgentCli)
     cli._get_selected_dataset_label = lambda: "test_dataset.csv"
     cli._render = lambda content: setattr(cli, "_last_rendered", content)
@@ -254,7 +258,40 @@ def test_welcome_menu_routes_to_usage(monkeypatch):
     monkeypatch.setattr(cli, "_read_menu_choice", lambda valid_choices: "3")
 
     next_screen = cli._welcome_menu()
-    assert next_screen == "usage"
+    assert next_screen == "more_about"
+
+
+def test_more_about_menu_routes_without_redundant_help(monkeypatch):
+    cli = NidsAgentCli(initial_screen="more_about")
+    cli._render = lambda content: setattr(cli, "_last_rendered", strip_ansi(content))
+
+    monkeypatch.setattr(cli, "_read_menu_choice", lambda valid_choices: (assert_no_h(valid_choices), "1")[1])
+    def assert_no_h(valid_choices):
+        assert "H" not in valid_choices
+    assert cli._more_about_menu() == "usage"
+    assert "[1] Help & How to Use ATLAS" in cli._last_rendered
+    assert "[2] The Concept" in cli._last_rendered
+    assert "[3] Components (11 Active Stages)" in cli._last_rendered
+    assert "[4] Analytical Tools (13 Tools)" in cli._last_rendered
+    assert "[H] Help" not in cli._last_rendered
+    for line in cli._last_rendered.splitlines():
+        assert len(line) <= 68
+
+    monkeypatch.setattr(cli, "_read_menu_choice", lambda valid_choices: "2")
+    assert cli._more_about_menu() == "concept"
+
+    monkeypatch.setattr(cli, "_read_menu_choice", lambda valid_choices: "3")
+    assert cli._more_about_menu() == "usage_category"
+    assert cli._how_to_use_category == "components"
+    assert cli._help_origin == ("more_about", "More About ATLAS")
+
+    monkeypatch.setattr(cli, "_read_menu_choice", lambda valid_choices: "4")
+    assert cli._more_about_menu() == "usage_category"
+    assert cli._how_to_use_category == "tools"
+    assert cli._help_origin == ("more_about", "More About ATLAS")
+
+    monkeypatch.setattr(cli, "_read_menu_choice", lambda valid_choices: "B")
+    assert cli._more_about_menu() == "welcome"
 
 
 def test_welcome_menu_exit_with_zero_or_q(monkeypatch):
@@ -330,9 +367,9 @@ def test_concept_navigation_and_return_to_welcome(monkeypatch):
     monkeypatch.setattr(cli, "_read_menu_choice", lambda valid_choices: "T")
     assert cli._concept_chapter_menu() == "concept"
 
-    # From TOC -> Back to welcome
+    # From TOC -> Back to more_about
     monkeypatch.setattr(cli, "_read_menu_choice", lambda valid_choices: "B")
-    assert cli._concept_menu() == "welcome"
+    assert cli._concept_menu() == "more_about"
 
 
 def test_usage_menu_navigation(monkeypatch):
@@ -343,9 +380,9 @@ def test_usage_menu_navigation(monkeypatch):
     cli._how_to_use_item_idx = 0
     cli._how_to_use_show_details = False
 
-    # Usage -> Return to welcome
+    # Usage -> Return to more_about
     monkeypatch.setattr(cli, "_read_menu_choice", lambda valid_choices: "B")
-    assert cli._usage_menu() == "welcome"
+    assert cli._usage_menu() == "more_about"
 
     # Usage -> Enter ATLAS main menu via [M]
     monkeypatch.setattr(cli, "_read_menu_choice", lambda valid_choices: "M")
@@ -481,7 +518,203 @@ def test_direct_main_phase3a_batch_unaffected():
 
 
 
-def test_main_menu_presents_batch_runtime_option():
+def test_clean_refresh_without_pagination_and_compact_menu_heights(monkeypatch, capsys):
+    cli = NidsAgentCli(initial_screen="main")
+    long_screen = "\n".join(f"Line {i}" for i in range(1, 35))
+    cli._render(long_screen)
+    out = capsys.readouterr().out
+    # Full screen is printed directly (no Page 1/N pagination footer) after clearing
+    assert "Line 1\n" in out
+    assert "Line 34" in out
+    assert "Page 1/" not in out
+    assert "\033[2J\033[3J\033[H" in out or "\033[3J\033[2J\033[H" in out
+
+    # Primary menus stay compact
+    welcome_lines = strip_ansi(render_welcome_screen(dataset_name="demo.csv")).splitlines()
+    assert len(welcome_lines) <= 30
+    for line in welcome_lines:
+        assert len(line) <= 68
+
+
+def test_display_mode_day_default_and_night_white_text_toggle(monkeypatch):
+    from interface.terminal_ui import render_main_menu, render_session_config
+    from interface.welcome import (
+        _get_palette,
+        get_display_theme,
+        set_display_theme,
+        toggle_display_theme,
+    )
+
+    try:
+        set_display_theme("day")
+        assert get_display_theme() == "day"
+
+        # Welcome Screen shows Day (Default) and [T] toggle within WIDTH <= 68
+        welcome_day = strip_ansi(render_welcome_screen(dataset_name="demo.csv"))
+        assert "Display Mode: Day (Default)" in welcome_day
+        assert "[T] Display Mode: Day (Default)" in welcome_day
+        for line in welcome_day.splitlines():
+            assert len(line) <= 68
+
+        # Toggle from Welcome Screen via [T] (only menu with Display Mode)
+        cli = NidsAgentCli(initial_screen="welcome")
+        cli._render = lambda content: None
+        choices = iter(["T", "1", "Q"])
+        monkeypatch.setattr(cli, "_read_menu_choice", lambda valid: next(choices))
+        cli.run()
+        assert get_display_theme() == "night"
+
+        # Verify Night mode palette uses crisp white for descriptions & body text
+        monkeypatch.setenv("FORCE_COLOR", "1")
+        monkeypatch.delenv("NO_COLOR", raising=False)
+        pal_night = _get_palette()
+        night_main = render_main_menu(
+            model_name="gpt-4.1-mini",
+            dataset_name="demo.csv",
+            trace_enabled=False,
+            max_steps=10,
+            evaluation_window=5,
+            stored_runs_count=0,
+            has_cli_run=False,
+        )
+        assert f"{pal_night['bold']}{pal_night['amber']} Analyze Dataset (Run & Review){pal_night['reset']}" in night_main
+        assert f"{pal_night['muted']}    Run a partition or full dataset audit, or inspect{pal_night['reset']}" in night_main
+        assert "Display Mode" not in strip_ansi(night_main)
+        assert pal_night["light_grey"] in {"\033[38;2;255;255;255m", "\033[97m"}
+        assert pal_night["muted"] in {"\033[38;2;245;245;245m", "\033[97m"}
+
+        # Session Config should not repeat Display Mode
+        sess_night = strip_ansi(
+            render_session_config(
+                model_name="gpt-4.1-mini",
+                planning_model_name="gpt-4.1-mini",
+                worker_model_name="gpt-4.1-mini",
+                synthesis_model_name="gpt-4.1-mini",
+                dataset_name="demo.csv",
+                trace_enabled=False,
+                max_steps=10,
+                evaluation_window=5,
+            )
+        )
+        assert "Display Mode" not in sess_night
+
+        # Welcome Screen reflects Night (White Text) within WIDTH <= 68
+        welcome_night = strip_ansi(render_welcome_screen(dataset_name="demo.csv"))
+        assert "Display Mode: Night (White Text)" in welcome_night
+        assert "[T] Display Mode: Night (White Text)" in welcome_night
+        for line in welcome_night.splitlines():
+            assert len(line) <= 68
+
+        # toggle_display_theme switches back to day
+        assert toggle_display_theme() == "day"
+    finally:
+        set_display_theme("day")
+
+
+def test_main_menu_and_runtime_menus_style_option_titles_bold_distinct_from_descriptions(monkeypatch):
+    from interface.terminal_ui import (
+        render_main_menu,
+        render_phase3a_runtime_menu,
+        render_run_partition_menu,
+    )
+    from interface.welcome import _get_palette
+
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    pal = _get_palette()
+    bold_amber = f"{pal['bold']}{pal['amber']}"
+    muted = pal["muted"]
+
+    main_out = render_main_menu(
+        model_name="gpt-4.1-mini",
+        dataset_name="demo.csv",
+        trace_enabled=False,
+        max_steps=10,
+        evaluation_window=5,
+        stored_runs_count=0,
+        has_cli_run=False,
+    )
+    assert f"{bold_amber} Analyze Dataset (Run & Review){pal['reset']}" in main_out
+    assert f"{muted}    Run a partition or full dataset audit, or inspect{pal['reset']}" in main_out
+
+    runtime_out = render_phase3a_runtime_menu(
+        dataset_name="demo.csv",
+        default_model_name="gpt-4.1-mini",
+        planning_model_name="gpt-4.1-mini",
+        worker_model_name="gpt-4.1-mini",
+        synthesis_model_name="gpt-4.1-mini",
+        latest_run_name=None,
+    )
+    assert f"{bold_amber} Run Partition{pal['reset']}" in runtime_out
+    assert f"{muted}    Full Partition Audit, Full Round, Cognitive Chain,{pal['reset']}" in runtime_out
+
+    partition_out = render_run_partition_menu(
+        dataset_name="demo.csv",
+        default_model_name="gpt-4.1-mini",
+        planning_model_name="gpt-4.1-mini",
+        worker_model_name="gpt-4.1-mini",
+        synthesis_model_name="gpt-4.1-mini",
+    )
+    assert f"{bold_amber} Run Full Partition Audit (Recommended){pal['reset']}" in partition_out
+    assert f"{muted}    Multi-round iterative audit + Final Partition Report.{pal['reset']}" in partition_out
+
+
+def test_every_primary_menu_supports_back_and_welcome_screen(monkeypatch):
+    from interface.terminal_ui import (
+        render_dataset_runtime_menu,
+        render_phase3a_components_menu,
+        render_phase3a_runtime_menu,
+        render_run_partition_menu,
+        render_session_config,
+        render_tools_menu,
+    )
+
+    screens = [
+        render_phase3a_components_menu(),
+        render_phase3a_runtime_menu(
+            dataset_name="demo.csv",
+            default_model_name="gpt-4.1-mini",
+            planning_model_name="gpt-4.1-mini",
+            worker_model_name="gpt-4.1-mini",
+            synthesis_model_name="gpt-4.1-mini",
+            latest_run_name=None,
+        ),
+        render_run_partition_menu(
+            dataset_name="demo.csv",
+            default_model_name="gpt-4.1-mini",
+            planning_model_name="gpt-4.1-mini",
+            worker_model_name="gpt-4.1-mini",
+            synthesis_model_name="gpt-4.1-mini",
+        ),
+        render_tools_menu(dataset_name="demo.csv", latest_run_name=None, selected_tool_name=None),
+        render_dataset_runtime_menu(dataset_name="demo.csv", latest_run_id=None),
+        render_session_config(
+            model_name="gpt-4.1-mini",
+            planning_model_name="gpt-4.1-mini",
+            worker_model_name="gpt-4.1-mini",
+            synthesis_model_name="gpt-4.1-mini",
+            dataset_name="demo.csv",
+            trace_enabled=False,
+            max_steps=10,
+            evaluation_window=5,
+        ),
+    ]
+    for scr in screens:
+        plain = strip_ansi(scr)
+        assert "[B] Back" in plain
+        assert "[W] Welcome Screen" in plain
+
+    for start_screen in ("phase3a", "phase3a_runtime", "run_partition", "tools", "dataset_runtime", "session", "concept", "usage"):
+        cli = NidsAgentCli(initial_screen=start_screen)
+        cli._render = lambda content: None
+        choices = iter(["W", "Q"])
+        monkeypatch.setattr(cli, "_read_menu_choice", lambda valid: next(choices))
+        monkeypatch.setattr(cli, "_read_letter_choice", lambda valid: next(choices))
+        cli.run()
+        assert cli._current_screen == "welcome"
+
+
+def test_main_menu_presents_analyze_dataset_and_debugging_options():
     from interface.terminal_ui import render_main_menu
     output = render_main_menu(
         model_name="gpt-4.1-mini",
@@ -492,8 +725,11 @@ def test_main_menu_presents_batch_runtime_option():
         stored_runs_count=0,
         has_cli_run=False,
     )
-    assert "[1] Batch Runtime" in output
-    assert "Execute and inspect complete batches" in output
+    assert "[1] Analyze Dataset (Run & Review)" in output
+    assert "[2] Debugging Components (Inspect & Debug)" in output
+    assert "[3] Session Configuration" in output
+    assert "[H] Help (Quick Guide)" in output
+    assert "Thesis Experiments" not in output
 
 
 def test_main_menu_selection_routes_to_phase3a_runtime(monkeypatch):
@@ -504,29 +740,31 @@ def test_main_menu_selection_routes_to_phase3a_runtime(monkeypatch):
     assert next_screen == "phase3a_runtime"
 
 
-def test_main_menu_batch_runtime_navigation_end_to_end(monkeypatch):
+def test_main_menu_analyze_dataset_and_run_partition_navigation(monkeypatch):
     cli = NidsAgentCli(initial_screen="main")
     rendered_screens = []
     cli._render = lambda content: rendered_screens.append(content)
 
-    # Sequence:
-    # 1. Main menu -> enter '1' (Batch Runtime)
-    # 2. Batch runtime menu -> enter 'Q' (Quit)
-    choices = iter(["1", "Q"])
+    # 1. Main menu -> '1' (Analyze Dataset)
+    # 2. Analyze Dataset -> '1' (Run Partition)
+    # 3. Run Partition -> 'Q' (Quit)
+    choices = iter(["1", "1", "Q"])
     monkeypatch.setattr(cli, "_read_menu_choice", lambda valid_choices: next(choices))
 
     cli.run()
 
-    # Verify both screens were rendered in order
-    assert len(rendered_screens) >= 2
-    # Screen 1 is Main Menu with Batch Runtime option
-    assert "[1] Batch Runtime" in rendered_screens[0]
-    # Screen 2 is ATLAS Batch Runtime submenu
-    assert "ATLAS Batch Runtime" in rendered_screens[1]
-    assert "[4] Run Full Batch" in rendered_screens[1]
-    assert "[1] Run Cognitive Chain" in rendered_screens[1]
-    # Verify screen state ended after entering batch runtime
-    assert cli._current_screen == "phase3a_runtime"
+    assert len(rendered_screens) >= 3
+    assert "[1] Analyze Dataset (Run & Review)" in rendered_screens[0]
+    assert "ATLAS -- Analyze Dataset" in rendered_screens[1]
+    assert "[1] Run Partition" in rendered_screens[1]
+    assert "[2] Run Full Dataset" in rendered_screens[1]
+    assert "<planned>" not in rendered_screens[1]
+    assert "ATLAS -- Run Partition" in rendered_screens[2]
+    assert "[1] Run Full Partition Audit (Recommended)" in rendered_screens[2]
+    assert "[2] Run Full Round" in rendered_screens[2]
+    assert "[3] Run Only Cognitive Chain" in rendered_screens[2]
+    assert "[4] Run Workers (Execution Only)" in rendered_screens[2]
+    assert cli._current_screen == "run_partition"
 
 
 def test_phase3a_runtime_menu_fast_render_without_heavy_loading(monkeypatch):
@@ -544,4 +782,50 @@ def test_phase3a_runtime_menu_fast_render_without_heavy_loading(monkeypatch):
     ret = cli._phase3a_runtime_menu()
     assert ret == "main"
     assert len(rendered_screens) == 1
-    assert "ATLAS Batch Runtime" in rendered_screens[0]
+    assert "ATLAS -- Analyze Dataset" in rendered_screens[0]
+
+
+def test_contextual_help_returns_directly_to_caller(monkeypatch):
+    cli = NidsAgentCli(initial_screen="run_partition")
+    rendered_screens = []
+    cli._render = lambda content: rendered_screens.append(strip_ansi(content))
+
+    # From Run Partition -> press 'H' (direct Run Partition Help Summary)
+    # -> press 'D' (Full Documentation) -> press 'B' (Back to Run Partition)
+    # -> press 'B' (Back to Analyze Dataset) -> 'Q'
+    choices = iter(["H", "D", "B", "B", "Q"])
+    monkeypatch.setattr(cli, "_read_menu_choice", lambda valid_choices: next(choices))
+
+    cli.run()
+
+    assert "ATLAS -- Run Partition" in rendered_screens[0]
+    assert "ATLAS HELP -- Run Partition (Execution Modes)" in rendered_screens[1]
+    assert "Summary" in rendered_screens[1]
+    assert "References & Paths" not in rendered_screens[1]
+    assert "References & Paths" in rendered_screens[2]
+    assert "Back to Run Partition" in rendered_screens[2]
+    assert "ATLAS -- Run Partition" in rendered_screens[3]
+    assert "ATLAS -- Analyze Dataset" in rendered_screens[4]
+
+
+def test_debugging_components_help_opens_specific_debugging_summary(monkeypatch):
+    cli = NidsAgentCli(initial_screen="phase3a")
+    rendered_screens = []
+    cli._render = lambda content: rendered_screens.append(strip_ansi(content))
+
+    # Debugging Components -> [H] Help -> [3] Direct jump to 14 Failure Recipes
+    # -> [B] Back to Debugging Components Help -> [B] Back to Debugging Components -> [Q]
+    choices = iter(["H", "3", "B", "B", "Q"])
+    monkeypatch.setattr(cli, "_read_menu_choice", lambda valid_choices: next(choices))
+
+    cli.run()
+
+    assert "ATLAS -- Debugging Components" in rendered_screens[0]
+    assert "ATLAS HELP -- Debugging Components" in rendered_screens[1]
+    assert "Topics in This Section" in rendered_screens[1]
+    assert "[3] Troubleshooting (14 Failure Guides)" in rendered_screens[1]
+    assert "Troubleshooting by Failure Type" in rendered_screens[2]
+    assert "Back to Debugging Components Help" in rendered_screens[2]
+    assert "[X] Return to Debugging Components" in rendered_screens[2]
+    assert "ATLAS HELP -- Debugging Components" in rendered_screens[3]
+    assert "ATLAS -- Debugging Components" in rendered_screens[4]

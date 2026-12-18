@@ -11190,6 +11190,11 @@ def main(args: list[str] | None = None) -> None:
         default=None,
         help="Display theme ('day' default or 'night' with white text for dark terminals).",
     )
+    parser.add_argument(
+        "--tui",
+        action="store_true",
+        help="Launch the modern Textual TUI (optional; see requirements-tui.txt).",
+    )
 
     parsed_args, _ = parser.parse_known_args(args)
 
@@ -11212,6 +11217,21 @@ def main(args: list[str] | None = None) -> None:
         return
 
     initial_screen = "main" if parsed_args.skip_welcome else "welcome"
+    if parsed_args.tui:
+        try:
+            from interface.tui.app import run_tui
+            from interface.welcome import get_display_theme
+        except ImportError as exc:
+            print(
+                f"ATLAS TUI requires the optional 'textual' package ({exc}).\n"
+                "Install it with:\n"
+                "  pip install -r requirements-tui.txt\n"
+                "Or launch the classic CLI without --tui."
+            )
+            return
+        run_tui(initial_screen=initial_screen, theme=get_display_theme())
+        return
+
     cli = NidsAgentCli(initial_screen=initial_screen)
     try:
         cli.run()

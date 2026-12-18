@@ -243,6 +243,7 @@ def validate_semantic_substrate(
     contradiction_ids: set[str] = set()
     tension_ids: set[str] = set()
     region_ids: set[str] = set()
+    weak_signal_ids: set[str] = set()
 
     for index, contradiction in enumerate(contradictions):
         field_prefix = f"contradictions[{index}]"
@@ -363,9 +364,12 @@ def validate_semantic_substrate(
             errors.append(
                 _error(field_prefix, "Each weak signal must be an object."))
             continue
-        if not _is_non_empty_string(weak_signal.get("weak_signal_id")):
+        weak_signal_id = weak_signal.get("weak_signal_id")
+        if not _is_non_empty_string(weak_signal_id):
             errors.append(_error(
                 f"{field_prefix}.weak_signal_id", "weak_signal_id must be a non-empty string."))
+        else:
+            weak_signal_ids.add(str(weak_signal_id).strip())
         if not _is_non_empty_string(weak_signal.get("descriptor")):
             errors.append(
                 _error(f"{field_prefix}.descriptor", "descriptor must be a non-empty string."))
@@ -444,14 +448,22 @@ def validate_semantic_substrate(
                 f"{field_prefix}.description", "description must be a non-empty string."))
         forbidden_language_hits.extend(_collect_forbidden_language(
             f"{field_prefix}.description", tension.get("description")))
-        if not _is_string_list(tension.get("related_region_ids"), allow_empty=False):
+        if not _is_string_list(tension.get("related_region_ids"), allow_empty=True):
             errors.append(_error(f"{field_prefix}.related_region_ids",
-                          "related_region_ids must be a non-empty list of strings."))
+                          "related_region_ids must be a list of strings."))
         else:
             for region_id in tension.get("related_region_ids", []):
                 if region_id not in region_ids:
-                    errors.append(_error(
-                        f"{field_prefix}.related_region_ids", f"Unknown region reference '{region_id}'."))
+                    if region_id in weak_signal_ids:
+                        warnings.append(_error(
+                            f"{field_prefix}.related_region_ids",
+                            f"related_region_ids references weak_signal_id '{region_id}' rather than a compressed_region region_id.",
+                        ))
+                    else:
+                        warnings.append(_error(
+                            f"{field_prefix}.related_region_ids",
+                            f"Unrecognized cross-reference '{region_id}' in related_region_ids.",
+                        ))
 
         if not _is_string_list(tension.get("evidence_refs"), allow_empty=False):
             errors.append(_error(f"{field_prefix}.evidence_refs",

@@ -149,6 +149,8 @@ def project_router_context_min(
         payload["substrate_ref_features"] = dict(raw["substrate_ref_features"])
     if isinstance(raw.get("partition_class_summary"), dict) and raw.get("partition_class_summary"):
         payload["partition_class_summary"] = dict(raw["partition_class_summary"])
+    if isinstance(raw.get("already_verified_pairs"), dict) and raw.get("already_verified_pairs"):
+        payload["already_verified_pairs"] = dict(raw["already_verified_pairs"])
     return payload
 
 

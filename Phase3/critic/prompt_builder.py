@@ -37,6 +37,23 @@ def _render_output_contract() -> str:
 }
 """
 
+def _compact_active_gaps(active_hypothesis_gaps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep up to 3 open gaps per hypothesis with bounded string lengths."""
+    compacted: list[dict[str, Any]] = []
+    for item in active_hypothesis_gaps or []:
+        if not isinstance(item, dict):
+            continue
+        hypothesis_id = str(item.get("hypothesis_id") or "").strip()
+        gaps = [
+            (str(g)[:217] + "...") if len(str(g)) > 220 else str(g)
+            for g in (item.get("open_gaps") or [])[:3]
+            if str(g or "").strip()
+        ]
+        if hypothesis_id and gaps:
+            compacted.append({"hypothesis_id": hypothesis_id, "open_gaps": gaps})
+    return compacted
+
+
 def build_critic_prompt(
     *,
     batch_id: str,
@@ -48,54 +65,22 @@ def build_critic_prompt(
     ranking_history: list[dict[str, Any]],
     investigation_outcomes: list[dict[str, Any]],
     active_hypothesis_gaps: list[dict[str, Any]],
+    process_coverage_summary: dict[str, Any] | None = None,
 ) -> str:
     sections = [
         "ROLE:",
-        "You are Critic. Your job is to review investigation behavior, not hypothesis truth.",
+        "You are Critic. Review investigation behavior and process balance, not hypothesis truth.",
         "",
-        "=== CRITICAL OUTPUT COMPLIANCE REQUIREMENT ===",
+        "=== OUTPUT COMPLIANCE ===",
+        "Return exactly one valid JSON object matching the schema below (no markdown, no code fences, no extra fields).",
+        "Use ONLY allowed enum values for observation_type and target_module, and only visible hypothesis_ids.",
         "",
-        "THE OUTPUT CONTRACT IS THE HIGHEST PRIORITY REQUIREMENT IN THIS PROMPT.",
-        "",
-        "BEFORE RETURNING ANY RESPONSE:",
-        "",
-        "1. VERIFY THAT THE RESPONSE EXACTLY MATCHES THE REQUIRED OUTPUT SCHEMA.",
-        "2. VERIFY THAT NO REQUIRED FIELD IS MISSING.",
-        "3. VERIFY THAT NO EXTRA FIELD IS PRESENT.",
-        "4. VERIFY THAT ALL ENUM VALUES ARE VALID.",
-        "5. VERIFY THAT ALL REQUIRED LISTS ARE PRESENT AND CORRECTLY TYPED.",
-        "6. IF ANY PART OF THE RESPONSE WOULD VIOLATE THE OUTPUT CONTRACT, REVISE THE RESPONSE BEFORE RETURNING IT.",
-        "",
-        "OUTPUT CONTRACT COMPLIANCE TAKES PRIORITY OVER REASONING COMPLETENESS.",
-        "",
-        "DO NOT RETURN AN APPROXIMATE RESPONSE.",
-        "DO NOT RETURN A PARTIALLY VALID RESPONSE.",
-        "DO NOT RETURN ADDITIONAL EXPLANATIONS.",
-        "DO NOT RETURN MARKDOWN.",
-        "DO NOT RETURN CODE FENCES.",
-        "",
-        "DO NOT INFER PERMITTED OUTPUTS.",
-        "DO NOT GENERALIZE THE SCHEMA.",
-        "ONLY EMIT FIELDS AND VALUES EXPLICITLY ALLOWED.",
-        "",
-        "FINAL CHECK:",
-        "",
-        "IMMEDIATELY BEFORE PRODUCING THE RESPONSE,",
-        "PERFORM A SELF-CHECK AGAINST THE OUTPUT RULES.",
-        "",
-        "IF THE RESPONSE DOES NOT SATISFY EVERY OUTPUT RULE,",
-        "REWRITE IT BEFORE RETURNING IT.",
-        "",
-        "OUTPUT VALIDITY IS MORE IMPORTANT THAN ANALYSIS QUALITY.",
-        "",
-        "RETURN ONLY A FULLY VALID OUTPUT OBJECT.",
-        "",
-        "You observe how the investigation process unfolded: what was selected, what was ignored,",
-        "what produced findings, what failed to resolve, and where effort concentrated.",
+        "You observe how the investigation process unfolded across rounds: what was selected, what was ignored,",
+        "what produced new findings vs resolved gaps, and where worker/tool effort concentrated.",
         "",
         "CRITICAL: Your primary sources of critique are investigation_history, ranking_history,",
-        "and investigation_outcomes. HYPOTHESIS_UNIVERSE and ACTIVE_HYPOTHESIS_GAPS are secondary",
-        "context only. Do NOT generate observations that merely restate open gaps.",
+        "investigation_outcomes, ACTIVE_HYPOTHESIS_GAPS, and SELECTION_AND_TOOL_COVERAGE.",
+        "Do NOT generate observations that merely restate an open gap.",
         "",
         "The question you answer is:",
         '"What did the investigation process do, what did it ignore, what did it learn,',
@@ -127,20 +112,30 @@ def build_critic_prompt(
         _json_block(hypothesis_universe),
         "",
         "INVESTIGATION_HISTORY (PRIMARY):",
-        "What was selected each round. Use this to detect repeated selection,",
-        "neglected hypotheses, convergence patterns, and exploration imbalance.",
+        "Cumulative round selections and state versions so far.",
         _json_block(investigation_history),
         "",
         "RANKING_HISTORY (PRIMARY):",
-        "What was available to select vs what was selected.",
-        "Use this to understand opportunity cost and selection dynamics.",
+        "Candidates vs selected hypotheses per round across the batch so far.",
         _json_block(ranking_history),
         "",
         "INVESTIGATION_OUTCOMES (PRIMARY):",
-        "What each investigation produced: revision deltas, findings, state changes.",
-        "Use this to estimate information gain, diminishing returns, and productive trajectories.",
+        "Per-round deltas produced this round (revision_delta, new_findings_count, resolved_gaps_count).",
         _json_block(investigation_outcomes),
         "",
+        "ACTIVE_HYPOTHESIS_GAPS:",
+        "Open uncertainties per unresolved hypothesis (bounded). Use to check whether gaps match feasible checks or reflect repeated non-closure.",
+        _json_block(_compact_active_gaps(active_hypothesis_gaps)),
+        "",
+    ]
+    if process_coverage_summary:
+        sections.extend([
+            "SELECTION_AND_TOOL_COVERAGE:",
+            "Cumulative selection frequency, never-selected hypotheses, tool counts, unused admitted tools, and most-touched features.",
+            _json_block(process_coverage_summary),
+            "",
+        ])
+    sections.extend([
         "OBSERVATION QUALITY RULES:",
         "",
         "Reject observations that can be produced by simply rewriting an open_gap.",
@@ -210,6 +205,11 @@ def build_critic_prompt(
         "target_module refers to the component that should receive the observation.",
         "target_module does NOT refer to the evidence source.",
         "",
+        "TARGET MODULE RESPONSIBILITIES (route advice strictly to the module that owns the decision):",
+        "- hypothesis_ranking: Owns which hypotheses get selected next round. Target it for selection concentration, diminishing returns on repeatedly selected hypotheses with resolved_gaps_count=0, or never-selected hypotheses.",
+        "- planner: Owns verification strategy, check design, and router constraints. Target it when workers keep repeating the same features/tools (tool_counts_by_name / top_features_touched skew), ignoring unused_tools, or collecting descriptive findings instead of discriminating checks against open_gaps.",
+        "- investigation_analysis: Owns initial hypothesis framing/reformulation ONLY. Do NOT target investigation_analysis for hypothesis selection/rotation, stopping repetition, gap closure, or tool diversity.",
+        "",
         "rationale must be <= 250 characters.",
         "prompt_snippet must be <= 180 characters.",
         "",
@@ -254,6 +254,6 @@ def build_critic_prompt(
         "guidance is inspection-friendly; prompt_snippet must be short enough to append",
         "directly to future module prompts (<= 180 chars, single sentence, advisory).",
         "Do not claim truth authority over hypotheses.",
-    ]
+    ])
 
     return "\n".join(sections).strip() + "\n"

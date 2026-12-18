@@ -1,0 +1,3 @@
+# Optional dependencies for the modern ATLAS Textual TUI (python interface/cli.py --tui)
+# Keep separate from requirements.txt so headless/classic CLI & SIGMETRICS scripts stay minimal.
+textual==8.2.8

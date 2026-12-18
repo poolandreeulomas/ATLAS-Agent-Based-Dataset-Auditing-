@@ -76,8 +76,6 @@ def test_bug_001_worker_accepts_and_persists_runtime_refs_with_dataset_config(tm
     }
     responses = iter(
         [
-            json.dumps({"decision": "continue", "reasoning": "Bootstrap."}),
-            json.dumps({"decision": "continue", "reasoning": "Strategy."}),
             json.dumps(
                 {
                     "decision": "action",
@@ -101,7 +99,7 @@ def test_bug_001_worker_accepts_and_persists_runtime_refs_with_dataset_config(tm
                         "hypothesis_id": "hyp-1",
                         "status": "completed",
                         "findings": ["Strong relation verified."],
-                        "evidence_refs": ["task-1_step_03"],
+                        "evidence_refs": ["task-1_step_01"],
                         "contradictions": [],
                         "limitations": [],
                     },

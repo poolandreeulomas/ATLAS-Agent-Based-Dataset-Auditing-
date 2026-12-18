@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 import threading
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 
 def load_local_dotenv(start_path: str | Path | None = None) -> Path | None:
@@ -87,6 +89,20 @@ def _iter_output_text_blocks(response: Any) -> list[str]:
 
 _USAGE_LISTENERS_LOCK = threading.Lock()
 _USAGE_LISTENERS: list[Callable[[dict[str, Any]], None]] = []
+_ACTIVE_USAGE_COMPONENT: ContextVar[str] = ContextVar(
+    "atlas_usage_component", default="unknown"
+)
+
+
+@contextmanager
+def usage_component_scope(component_name: str) -> Iterator[None]:
+    """Bind the active ATLAS component name for thread/async-safe usage attribution."""
+    normalized = str(component_name or "unknown").strip() or "unknown"
+    token = _ACTIVE_USAGE_COMPONENT.set(normalized)
+    try:
+        yield
+    finally:
+        _ACTIVE_USAGE_COMPONENT.reset(token)
 
 
 def register_usage_listener(listener: Callable[[dict[str, Any]], None]) -> None:
@@ -114,6 +130,7 @@ def _extract_usage_record(response: Any) -> dict[str, Any] | None:
     cached_tokens = int(getattr(details, "cached_tokens", 0) or 0) if details is not None else 0
     model = str(getattr(response, "model", "") or "").strip() or "unknown"
     return {
+        "component": _ACTIVE_USAGE_COMPONENT.get(),
         "model": model,
         "input_tokens": input_tokens,
         "output_tokens": output_tokens,

@@ -7,7 +7,7 @@ import re
 from typing import Any
 
 from data.dataset_config import DatasetConfig
-from judge.context_loader import get_judge_partition_context
+from data.partition_context import get_partition_context
 from src.explore import analyze_partition
 
 
@@ -23,7 +23,7 @@ def _split_paragraphs(text: str) -> list[str]:
 
 
 def build_partition_context(partition_name: str, dataset_config: DatasetConfig | None = None) -> dict[str, list[str]]:
-    paragraphs = _split_paragraphs(get_judge_partition_context(partition_name, dataset_config=dataset_config))
+    paragraphs = _split_paragraphs(get_partition_context(partition_name, dataset_config=dataset_config))
 
     semantics: list[str] = []
     expected_properties: list[str] = []
@@ -301,20 +301,136 @@ def build_overview_summary_min(
 
     distribution_metrics = dict(partition_results.get("distribution_metrics", {}) or {})
     for feature_name in sorted(distribution_metrics.keys()):
-        metrics = {
-            str(k): v
-            for k, v in dict(distribution_metrics.get(feature_name, {}) or {}).items()
-        }
-        metric_names = sorted(metrics.keys())
+        raw_dm = dict(distribution_metrics.get(feature_name, {}) or {})
+        compact_dm: dict[str, Any] = {}
+        for k, v in raw_dm.items():
+            if isinstance(v, dict) and "dominant_ratio" in v:
+                entry = {
+                    "dom": round(float(v.get("dominant_ratio", 0.0)), 4),
+                    "ent": round(float(v.get("entropy", 0.0)), 4),
+                    "n": int(v.get("n_samples", 0)),
+                    "uniq": int(v.get("unique_values", 0)),
+                }
+                tops = v.get("top_values") or []
+                if tops:
+                    entry["top"] = f"{tops[0].get('value')}({round(float(tops[0].get('share', 0))*100, 1)}%)"
+                compact_dm[str(k)] = entry
+            elif k in ("js_divergence", "js_divergence_saturated", "support_overlap_ratio", "disjoint_class_pair_count"):
+                compact_dm[str(k)] = round(float(v), 4) if isinstance(v, float) else v
+        metric_names = sorted(compact_dm.keys())
         add_record(
             source_type="distribution_metric",
             source_name="distribution_metrics",
             feature_names=[feature_name],
             metric_names=metric_names,
-            observation_text=f"{feature_name} includes distribution metrics: {metrics}.",
+            observation_text=f"{feature_name} distribution summary: {compact_dm}.",
         )
 
-    return {
+    # Auxiliary stratification summary (e.g., UNSW-NB15 attack_cat distribution & protocol/service concentration)
+    aux_class_dist = dict(partition_results.get("auxiliary_class_distribution", {}) or {})
+    for aux_col, counts in aux_class_dist.items():
+        if not isinstance(counts, dict) or not counts:
+            continue
+        vals = [int(v) for v in counts.values() if isinstance(v, (int, float)) and v > 0]
+        aux_ratio = round(float(max(vals) / min(vals)), 2) if len(vals) >= 2 else None
+        add_record(
+            source_type="overview_summary",
+            source_name="auxiliary_class_distribution",
+            feature_names=[],
+            metric_names=["auxiliary_class_distribution", "auxiliary_imbalance_ratio"],
+            observation_text=(
+                f"Auxiliary stratification '{aux_col}' spans {len(counts)} categories "
+                f"(imbalance_ratio={aux_ratio}): {counts}."
+            ),
+            is_global=True,
+        )
+
+    aux_cat_profiles = dict(partition_results.get("auxiliary_categorical_profiles", {}) or {})
+    for profile_key, cat_map in aux_cat_profiles.items():
+        cat_col = profile_key.split("->", 1)[-1] if "->" in profile_key else profile_key
+        add_record(
+            source_type="distribution_metric",
+            source_name="auxiliary_categorical_concentration",
+            feature_names=[cat_col],
+            metric_names=["auxiliary_top_value", "share"],
+            observation_text=f"Auxiliary concentration {profile_key}: {cat_map}.",
+        )
+
+    # Categorical codebooks for encoded metadata columns (proto, service, state)
+    cat_codebooks = dict(partition_results.get("categorical_codebooks", {}) or {})
+    if cat_codebooks:
+        compact_cb = {
+            col: dict(list(mapping.items())[:8])
+            for col, mapping in cat_codebooks.items()
+            if isinstance(mapping, dict) and mapping
+        }
+        if compact_cb:
+            add_record(
+                source_type="overview_summary",
+                source_name="categorical_codebooks",
+                feature_names=sorted(compact_cb.keys()),
+                metric_names=["frequency_rank_codebook"],
+                observation_text=(
+                    "Encoded categorical features preserve top frequency-rank codebooks: "
+                    f"{compact_cb}."
+                ),
+            )
+
+    # High-contrast intra-class diversity asymmetry (catches Init_Win_bytes_forward/backward, etc.)
+    div_contrast = dict(partition_results.get("class_diversity_contrast", {}) or {})
+    asym_candidates = sorted(
+        [
+            (col, info)
+            for col, info in div_contrast.items()
+            if isinstance(info, dict)
+            and float(info.get("contrast_ratio", 1.0)) >= 10.0
+            and int(info.get("min_class_unique", 999)) <= 20
+            and col not in feature_scope_refs
+        ],
+        key=lambda item: (-float(item[1].get("contrast_ratio", 1.0)), item[0]),
+    )
+    for col, info in asym_candidates[:6]:
+        add_record(
+            source_type="cardinality_metric",
+            source_name="class_diversity_asymmetry",
+            feature_names=[col],
+            metric_names=["min_class_unique", "max_class_unique", "contrast_ratio"],
+            observation_text=(
+                f"{col} exhibits strong intra-class diversity asymmetry "
+                f"(contrast_ratio={info['contrast_ratio']}x, per_class_unique={info['per_class_unique']})."
+            ),
+        )
+
+    # Compact full-feature coverage ledger for ALL remaining numeric/encoded features (100% coverage, <=2400 chars)
+    coverage_table = dict(partition_results.get("feature_coverage_table", {}) or {})
+    uncovered_features = [
+        col for col in sorted(coverage_table.keys()) if col not in feature_scope_refs
+    ]
+    if uncovered_features:
+        ledger_lines: list[str] = ["feature,uniq,stump,corr,min_cls_u,max_cls_u"]
+        char_budget = 2400
+        used_chars = len(ledger_lines[0])
+        for col in uncovered_features:
+            row = coverage_table.get(col, {})
+            line = (
+                f"{col},{row.get('unique_values')},{row.get('shortcut_acc') or '-'},"
+                f"{row.get('label_corr') or '-'},{row.get('min_class_unique') or '-'},"
+                f"{row.get('max_class_unique') or '-'}"
+            )
+            if used_chars + len(line) + 1 > char_budget:
+                ledger_lines.append(f"... ({len(uncovered_features) - (len(ledger_lines) - 1)} more features indexed)")
+                break
+            ledger_lines.append(line)
+            used_chars += len(line) + 1
+        add_record(
+            source_type="overview_summary",
+            source_name="feature_coverage_ledger",
+            feature_names=uncovered_features,
+            metric_names=["unique_values", "shortcut_acc", "label_corr", "min_class_unique"],
+            observation_text="Compact coverage ledger for remaining features:\n" + "\n".join(ledger_lines),
+        )
+
+    result_payload: dict[str, Any] = {
         "batch_id": batch_id,
         "dataset_name": Path(partition_name).name,
         "overview_source": "src.explore.analyze_partition",
@@ -324,3 +440,8 @@ def build_overview_summary_min(
         "representative_features": list(top_features[:3]),
         "partition_class_summary": partition_class_summary,
     }
+    if cat_codebooks:
+        result_payload["categorical_codebooks"] = cat_codebooks
+    if aux_class_dist:
+        result_payload["auxiliary_class_distribution"] = aux_class_dist
+    return result_payload

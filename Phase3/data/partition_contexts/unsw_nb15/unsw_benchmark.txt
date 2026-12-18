@@ -1,0 +1,5 @@
+This partition models hybrid enterprise normal traffic and synthetic multi-family network attacks (UNSW-NB15 benchmark split with binary normal/attack labels and auxiliary attack_cat taxonomy).
+
+Synthetic traffic generation and flow aggregation can introduce severe TTL/state shortcuts, protocol/service concentration, exact row duplication after identifier removal, and near-constant indicator features. Treat strong single-feature separability cautiously until conditional independence and duplicate-group sensitivity are verified.
+
+Focus investigation on verifying TTL/state shortcuts, decoding categorical protocol/service concentrations, characterizing duplicate groups and label conflicts, and distinguishing true multivariate attack structure from synthetic generator artifacts.

@@ -136,6 +136,7 @@ class RoundManifest:
 class FinalizationRecord:
     terminal_reason: str = ""
     final_state_manager_run_path: str = ""
+    final_batch_report_run_path: str = ""
     final_batch_auditor_run_path: str = ""
     final_state_version: int = 0
     final_status: str = "pending"
@@ -149,6 +150,7 @@ class FinalizationRecord:
         return cls(
             terminal_reason=_string_value(raw.get("terminal_reason")),
             final_state_manager_run_path=_string_value(raw.get("final_state_manager_run_path")),
+            final_batch_report_run_path=_string_value(raw.get("final_batch_report_run_path")),
             final_batch_auditor_run_path=_string_value(raw.get("final_batch_auditor_run_path")),
             final_state_version=_int_value(raw.get("final_state_version")),
             final_status=_string_value(raw.get("final_status")) or "pending",

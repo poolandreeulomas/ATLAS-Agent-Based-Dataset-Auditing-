@@ -80,8 +80,6 @@ def test_aggregation_receives_verified_tool_metrics_from_worker_logs(tmp_path: P
     worker_log_dir = tmp_path / "worker_runs"
     responses = iter(
         [
-            json.dumps({"decision": "continue", "reasoning": "Reviewing local slice."}),
-            json.dumps({"decision": "continue", "reasoning": "Preparing relation check."}),
             json.dumps(
                 {
                     "decision": "action",
@@ -105,7 +103,7 @@ def test_aggregation_receives_verified_tool_metrics_from_worker_logs(tmp_path: P
                         "hypothesis_id": "hyp-1",
                         "status": "completed",
                         "findings": ["Strong linear coupling observed."],
-                        "evidence_refs": ["task-hyp-1-1_step_03"],
+                        "evidence_refs": ["task-hyp-1-1_step_01"],
                         "contradictions": [],
                         "limitations": [],
                     },
@@ -162,8 +160,8 @@ def test_aggregation_receives_verified_tool_metrics_from_worker_logs(tmp_path: P
         log_dir=worker_log_dir,
     )
     verified = loaded["normalized_inputs"]["verified_tool_metrics"]
-    assert "task-hyp-1-1_step_03" in verified
-    assert verified["task-hyp-1-1_step_03"]["metrics"]["pearson_corr"] == 1.0
+    assert "task-hyp-1-1_step_01" in verified
+    assert verified["task-hyp-1-1_step_01"]["metrics"]["pearson_corr"] == 1.0
 
     prompt = build_aggregation_prompt(
         batch_id="batch-agg-1",
@@ -379,8 +377,6 @@ def test_worker_dynamic_partner_context_expansion(tmp_path: Path):
     # First action finds discovered_partner (outside context e1), second action runs shortcut_verification on discovered_partner!
     responses = iter(
         [
-            json.dumps({"decision": "continue", "reasoning": "Inspecting src_bytes."}),
-            json.dumps({"decision": "continue", "reasoning": "Checking relation first."}),
             json.dumps(
                 {
                     "decision": "action",
@@ -394,7 +390,6 @@ def test_worker_dynamic_partner_context_expansion(tmp_path: Path):
                     ],
                 }
             ),
-            json.dumps({"decision": "continue", "reasoning": "Now verify discovered partner shortcut."}),
             json.dumps(
                 {
                     "decision": "action",
@@ -417,7 +412,7 @@ def test_worker_dynamic_partner_context_expansion(tmp_path: Path):
                         "hypothesis_id": "hyp-1",
                         "status": "completed",
                         "findings": ["Discovered partner also acts as a strong shortcut."],
-                        "evidence_refs": ["task-exp-1_step_03", "task-exp-1_step_05"],
+                        "evidence_refs": ["task-exp-1_step_01", "task-exp-1_step_02"],
                         "contradictions": [],
                         "limitations": [],
                     },

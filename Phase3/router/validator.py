@@ -211,6 +211,7 @@ def validate_router_output(
 
     seen_task_ids: set[str] = set()
     seen_context_ref_pairs: set[tuple[str, ...]] = set()
+    seen_task_signatures: set[tuple[tuple[str, ...], tuple[str, ...]]] = set()
     used_action_classes: set[str] = set()
 
     for index, worker_task in enumerate(worker_tasks):
@@ -304,6 +305,16 @@ def validate_router_output(
             local_context_refs = []
 
         normalized_context_refs = tuple(sorted(str(value).strip() for value in local_context_refs))
+        normalized_actions = tuple(sorted(str(value).strip() for value in allowed_actions))
+        task_signature = (normalized_actions, normalized_context_refs)
+        if task_signature in seen_task_signatures:
+            warnings.append(
+                _error(
+                    field_prefix,
+                    "worker_task duplicates identical (allowed_actions, local_context_refs) of a sibling task.",
+                )
+            )
+        seen_task_signatures.add(task_signature)
         if normalized_context_refs in seen_context_ref_pairs:
             warnings.append(
                 _error(

@@ -107,6 +107,7 @@ def resolve_round_report_context(
     dataset_path: str | Path | None = None,
     dataset_config: DatasetConfig | None = None,
     round_bundles: dict[str, Any] | None = None,
+    batch_evidence_store: Any | None = None,
 ) -> dict[str, Any]:
     """Master resolver constructing structured evidence for one Phase 3A round.
 
@@ -253,12 +254,17 @@ def resolve_round_report_context(
     round_tool_executions: list[dict[str, Any]] = []
     features_investigated: set[str] = set()
     validation_warnings: list[str] = []
+    cited_call_origin: dict[str, tuple[str, str]] = {}
 
     for wbundle in worker_bundles:
         w_output = dict(wbundle.get("parsed_output") or wbundle.get("worker_output") or {})
         w_res = dict(w_output.get("worker_result") or {})
         w_task_id = str(wbundle.get("task_id") or dict(wbundle.get("component_run", {})).get("task_id") or "")
         w_hyp_id = str(wbundle.get("hypothesis_id") or dict(wbundle.get("component_run", {})).get("hypothesis_id") or "")
+        for ref in list(w_res.get("evidence_refs") or []):
+            ref_str = str(ref or "").strip()
+            if ref_str and ref_str not in cited_call_origin:
+                cited_call_origin[ref_str] = (w_task_id, w_hyp_id)
 
         # Extract worker findings
         raw_findings = w_res.get("findings") or []
@@ -317,6 +323,24 @@ def resolve_round_report_context(
             if isinstance(err, dict):
                 validation_warnings.append(str(err.get("message") or ""))
 
+    if batch_evidence_store is not None and hasattr(batch_evidence_store, "lookup_metrics_for_call_ids"):
+        seen_cids = {str(item.get("call_id") or "") for item in round_tool_executions if item.get("call_id")}
+        wanted_cids = (set(cited_call_origin.keys()) | {"precheck_duplication_01", "precheck_row_order_01"}) - seen_cids
+        resolved_prior = batch_evidence_store.lookup_metrics_for_call_ids(wanted_cids)
+        for cid, entry_info in sorted(resolved_prior.items()):
+            task_origin, hyp_origin = cited_call_origin.get(cid, ("__batch_precheck__", "__dataset__"))
+            round_tool_executions.append({
+                "call_id": cid,
+                "task_id": task_origin,
+                "hypothesis_id": hyp_origin,
+                "tool_name": str(entry_info.get("tool") or "unknown_tool"),
+                "feature_name": str(entry_info.get("feature_name") or "__dataset__"),
+                "related_feature_name": "",
+                "status": "ok",
+                "metrics": dict(entry_info.get("metrics") or {}),
+                "signals": _string_list(entry_info.get("signals") or []),
+            })
+
     # Critic bundle
     critic_bundle = dict(bundles.get("critic_bundle", {}) or {})
     if not critic_bundle and manifest_dict.get("critic_run_path"):
@@ -333,13 +357,16 @@ def resolve_round_report_context(
             "next_round_guidance": [_strip_internal_ids(g) for g in _string_list(critic_out.get("next_round_guidance", []))],
         }
 
-    round_evidence = {
+    round_evidence: dict[str, Any] = {
         "worker_findings": round_worker_findings,
         "tool_executions": round_tool_executions,
         "features_investigated": sorted(features_investigated),
         "validation_warnings": list(dict.fromkeys(validation_warnings)),
         "critic_feedback": critic_feedback,
     }
+    verified_digest = dict(getattr(post_state, "verified_metrics_digest", None) or {})
+    if verified_digest:
+        round_evidence["verified_metrics_digest"] = verified_digest
 
     # 7. Resolve State Changes and Transitions (Distinguishing round delta from prior state)
     # Check revision log for records belonging to this round

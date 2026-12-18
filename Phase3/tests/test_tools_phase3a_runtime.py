@@ -53,9 +53,12 @@ def test_capability_inventory_exposes_phase3a_contract_metadata():
         "cardinality_analysis",
         "feature_relation",
         "shortcut_analysis",
+        "conditional_feature_analysis",
+        "subgroup_stratified_analysis",
         "neighborhood_consistency_analysis",
         "dependency_concentration_analysis",
         "duplication_analysis",
+        "row_order_leakage_analysis",
         "wasserstein",
         "correlation",
     }

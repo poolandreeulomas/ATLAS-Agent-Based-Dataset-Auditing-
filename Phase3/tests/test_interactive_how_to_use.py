@@ -14,6 +14,7 @@ Covers:
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from unittest.mock import patch
 import pytest
@@ -27,6 +28,7 @@ from interface.how_to_use import (
     GETTING_STARTED_TOPICS,
     INVESTIGATION_FLOW_TOPICS,
     REPORTS_TOPICS,
+    SECTION_HELP_TOPICS,
     TOOLS_CATALOGUE,
     WAYS_TO_RUN_TOPICS,
     get_category_by_key,
@@ -37,6 +39,7 @@ from interface.how_to_use import (
     render_category_item,
     render_category_menu,
     render_how_to_use_landing,
+    render_section_help,
 )
 from interface.welcome import render_usage_screen, strip_ansi
 from tools.registry import get_tool_capability_records, get_tool_registry
@@ -77,9 +80,10 @@ def test_landing_menu_renders_all_categories_within_width_bounds():
     rendered = render_how_to_use_landing()
     plain = strip_ansi(rendered)
 
-    assert "HOW TO USE ATLAS -- Interactive Learning Guide" in plain
+    assert "ATLAS HELP -- How to Use" in plain
     for cat in CATEGORIES:
         assert f"[{cat['key']}] {cat['title']}" in plain
+    assert "[C] The Concept" in plain
 
     for line in plain.splitlines():
         assert len(line) <= 68, f"Line exceeds 68 chars: '{line}' ({len(line)})"
@@ -98,7 +102,7 @@ def test_category_submenus_render_within_width_bounds(category_id):
 
     cat = CATEGORY_MAP[category_id]
     assert cat["title"] in plain
-    assert "[B] Back to How to Use Categories" in plain
+    assert "[B] Back to Help Index" in plain
 
     items = get_category_items(category_id)
     assert len(items) > 0
@@ -121,24 +125,27 @@ def test_category_items_progressive_disclosure_and_width(category_id):
     assert count > 0
 
     for idx in range(count):
-        # 1. Level 1 & Level 2 only (default view)
+        # 1. Quick summary & quick usage only (default view)
         view_default = render_category_item(category_id, idx, show_details=False)
         plain_default = strip_ansi(view_default)
 
-        assert "Level 1 -- Orientation" in plain_default
-        assert "Level 2 -- Operational Understanding" in plain_default
-        assert "Level 3 -- Implementation & Debugging References" not in plain_default
-        assert "[D] Show Technical & Implementation References" in plain_default
+        assert "Quick Summary" in plain_default
+        assert "Quick Usage" in plain_default
+        assert "Full Documentation -- Orientation" not in plain_default
+        assert "Technical & Implementation References" not in plain_default
+        assert "[D] Show Full Documentation & References" in plain_default
 
         for line in plain_default.splitlines():
             assert len(line) <= 68, f"Line in {category_id}[{idx}] default exceeds 68 chars: '{line}' ({len(line)})"
 
-        # 2. Level 3 toggled view
+        # 2. Full documentation toggled view
         view_details = render_category_item(category_id, idx, show_details=True)
         plain_details = strip_ansi(view_details)
 
-        assert "Level 3 -- Implementation & Debugging References" in plain_details
-        assert "[D] Hide Technical Details" in plain_details
+        assert "Full Documentation -- Orientation" in plain_details
+        assert "Full Documentation -- Operational Guide" in plain_details
+        assert "Technical & Implementation References" in plain_details
+        assert "[D] Hide Full Documentation" in plain_details
 
         for line in plain_details.splitlines():
             assert len(line) <= 68, f"Line in {category_id}[{idx}] details exceeds 68 chars: '{line}' ({len(line)})"
@@ -150,8 +157,8 @@ def test_category_items_progressive_disclosure_and_width(category_id):
 
 
 def test_components_catalogue_completeness_and_grounded_references():
-    """Verify all 12 active components exist and all referenced source files exist on disk."""
-    assert len(COMPONENTS_CATALOGUE) == 12
+    """Verify all 11 active components exist and all referenced source files exist on disk."""
+    assert len(COMPONENTS_CATALOGUE) == 11
 
     expected_components = [
         "semantic_extraction",
@@ -163,7 +170,6 @@ def test_components_catalogue_completeness_and_grounded_references():
         "aggregation",
         "state_manager",
         "critic",
-        "final_batch_auditor",
         "final_batch_report",
         "dataset_infra",
     ]
@@ -181,7 +187,6 @@ def test_components_catalogue_completeness_and_grounded_references():
         "aggregation": PHASE3_DIR / "aggregation" / "runner.py",
         "state_manager": PHASE3_DIR / "state_manager" / "runner.py",
         "critic": PHASE3_DIR / "critic" / "runner.py",
-        "final_batch_auditor": PHASE3_DIR / "final_batch_auditor" / "runner.py",
         "final_batch_report": PHASE3_DIR / "final_batch_report" / "runner.py",
         "dataset_infra": PHASE3_DIR / "dataset_runtime" / "orchestrator.py",
     }
@@ -196,13 +201,13 @@ def test_components_catalogue_completeness_and_grounded_references():
 
 
 def test_tool_catalogue_matches_active_tool_registry():
-    """Verify all 10 registered tools are documented and capability roles match exactly."""
+    """Verify all 13 registered tools are documented and capability roles match exactly."""
     registry = get_tool_registry()
     capability_records = get_tool_capability_records()
 
-    assert len(TOOLS_CATALOGUE) == 10
-    assert len(registry) == 10
-    assert len(capability_records) == 10
+    assert len(TOOLS_CATALOGUE) == 13
+    assert len(registry) == 13
+    assert len(capability_records) == 13
 
     tool_names_catalogue = {t["tool_name"] for t in TOOLS_CATALOGUE}
     tool_names_registry = set(registry.keys())
@@ -269,9 +274,9 @@ def test_how_to_use_navigation_flow(monkeypatch):
     monkeypatch.setattr(cli, "_read_menu_choice", lambda valid_choices: "B")
     assert cli._usage_category_menu() == "usage"
 
-    # 8. Landing menu -> Return to Welcome Screen [B]
+    # 8. Landing menu -> Return to More About ATLAS [B]
     monkeypatch.setattr(cli, "_read_menu_choice", lambda valid_choices: "B")
-    assert cli._usage_menu() == "welcome"
+    assert cli._usage_menu() == "more_about"
 
 
 def test_safe_browsing_does_not_mutate_state(monkeypatch):
@@ -316,7 +321,6 @@ def test_non_interactive_usage_guide_contains_essential_commands():
     assert "python -m semantic_extraction.cli" in plain
     assert "python -m worker.cli" in plain
     assert "python -m aggregation.cli" in plain
-    assert "python -m final_batch_auditor.cli" in plain
 
     # Must contain verified artifact paths
     assert "logs/final_batch_report_runs/" in plain
@@ -436,5 +440,95 @@ def test_direct_navigation_to_main_menu(monkeypatch):
     # From Topic Menu -> Press 'M' -> returns 'main'
     monkeypatch.setattr(cli, "_read_menu_choice", lambda valid_choices: "M")
     assert cli._usage_topic_menu() == "main"
+
+
+@pytest.mark.parametrize("help_key", list(SECTION_HELP_TOPICS.keys()))
+def test_all_section_help_screens_render_summary_and_full_docs_within_width(help_key):
+    """Every contextual section help screen respects WIDTH <= 68, toggles Full Docs, and has no fake key badges."""
+    assert "more_about" not in SECTION_HELP_TOPICS
+
+    entry = SECTION_HELP_TOPICS[help_key]
+    fake_badge_pattern = re.compile(r"\[(?:[0-9A-Z]|[0-9]+\.\.[0-9]+)\]")
+    for prose_line in entry.get("summary", []) + entry.get("extended_docs", []):
+        assert not fake_badge_pattern.search(prose_line), (
+            f"Fake/dead key badge found in {help_key} prose: '{prose_line}'"
+        )
+
+    summary_view = strip_ansi(render_section_help(help_key, show_details=False, return_label="Caller"))
+    assert "Summary" in summary_view
+    assert "Topics in This Section" in summary_view
+    assert "References & Paths" not in summary_view
+    assert "[D] Show Full Documentation (Guide & Paths)" in summary_view
+    assert "[H] All Help Categories (Index)" in summary_view
+    assert "[B] Back to Caller" in summary_view
+
+    # Every leading [KEY] menu badge must be unique on the screen (no duplicate [1]/[2]/[3])
+    seen_keys: list[str] = []
+    for line in summary_view.splitlines():
+        m = re.match(r"^\s*\[([A-Z0-9]+)\]\s+", line)
+        if m:
+            seen_keys.append(m.group(1))
+    assert len(seen_keys) == len(set(seen_keys)), (
+        f"Duplicate clickable key badges in {help_key}: {seen_keys}"
+    )
+
+    for sub in entry["subtopics"]:
+        if sub.get("target") == "concept":
+            continue
+        items = get_category_items(sub["category"])
+        assert len(items) > 0
+        if sub["item_idx"] is not None:
+            assert 0 <= sub["item_idx"] < len(items)
+    for line in summary_view.splitlines():
+        assert len(line) <= 68, f"Summary line in {help_key} exceeds 68 chars: '{line}' ({len(line)})"
+
+    full_view = strip_ansi(render_section_help(help_key, show_details=True, return_label="Caller"))
+    assert "Full Documentation" in full_view
+    assert "References & Paths" in full_view
+    assert "[D] Hide Full Documentation" in full_view
+    for line in full_view.splitlines():
+        assert len(line) <= 68, f"Full line in {help_key} exceeds 68 chars: '{line}' ({len(line)})"
+
+    # No consecutive blank lines in either view
+    for view_name, view_text in (("summary", summary_view), ("full", full_view)):
+        blanks = 0
+        for line in view_text.splitlines():
+            blanks = blanks + 1 if not line.strip() else 0
+            assert blanks < 2, f"Consecutive blank lines in {help_key} ({view_name})"
+
+
+def test_unified_help_stack_preserves_origin_and_links_concept(monkeypatch):
+    """Help Index preserves origin across jumps, links directly to Concept, and supports [X] quick return."""
+    cli = NidsAgentCli(initial_screen="run_partition")
+    rendered: list[str] = []
+    cli._render = lambda content: rendered.append(strip_ansi(content))
+
+    # Run Partition -> [H] Help -> [H] Help Index -> [C] The Concept -> [B] Help Index -> [X] Run Partition -> [Q]
+    choices = iter(["H", "H", "C", "B", "X", "Q"])
+    monkeypatch.setattr(cli, "_read_menu_choice", lambda valid: next(choices))
+    cli.run()
+
+    assert "ATLAS -- Run Partition" in rendered[0]
+    assert "ATLAS HELP -- Run Partition" in rendered[1]
+    assert "ATLAS HELP -- How to Use" in rendered[2]
+    assert "from Run Partition" in rendered[2]
+    assert "[X] Return to Run Partition" in rendered[2]
+    assert "ATLAS: THE CONCEPT" in rendered[3]
+    assert "[B] Back to Help Index" in rendered[3]
+    assert "ATLAS HELP -- How to Use" in rendered[4]
+    assert "ATLAS -- Run Partition" in rendered[5]
+
+
+def test_component_help_returns_to_component_even_after_next(monkeypatch):
+    """Peeking at an adjacent component via [N] inside Help still returns to the calling component on [B]."""
+    cli = NidsAgentCli(initial_screen="planner")
+    cli._render = lambda content: None
+
+    # Planner -> [H] Planner Help -> [N] Router Help -> [B] Planner -> [Q]
+    choices = iter(["H", "N", "B", "Q"])
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(choices))
+    cli.run()
+
+    assert cli._current_screen == "planner"
 
 

@@ -3,13 +3,44 @@
 from __future__ import annotations
 
 from pathlib import Path
+import threading
 from typing import Any, Callable
+import weakref
 
 import math
 import pandas as pd
 
 from data.dataset_config import DatasetConfig, get_default_dataset_config
 from data.loader import load_dataset
+
+_DF_CACHE_LOCK = threading.RLock()
+_DF_CACHE_STORE: dict[int, dict[str, Any]] = {}
+_DF_EVENTS_STORE: dict[int, list[dict[str, Any]]] = {}
+
+
+def _evict_df_cache(df_id: int) -> None:
+    """Remove per-dataframe cache entries when the DataFrame is garbage-collected."""
+    with _DF_CACHE_LOCK:
+        _DF_CACHE_STORE.pop(df_id, None)
+        _DF_EVENTS_STORE.pop(df_id, None)
+
+
+def _ensure_df_slot(df: pd.DataFrame) -> int:
+    """Ensure external cache/event slots exist for *df* without mutating df.attrs.
+
+    Storing mutable dicts inside ``df.attrs`` triggers ``RuntimeError: dictionary
+    changed size during iteration`` when concurrent worker threads run Pandas
+    slicing/copying (which calls ``copy.deepcopy(df.attrs)`` outside our lock).
+    """
+    df_id = id(df)
+    if df_id not in _DF_CACHE_STORE:
+        _DF_CACHE_STORE[df_id] = {}
+        _DF_EVENTS_STORE[df_id] = []
+        try:
+            weakref.finalize(df, _evict_df_cache, df_id)
+        except TypeError:  # pragma: no cover - fallback for non-weakrefable frames
+            pass
+    return df_id
 
 
 def resolve_tool_inputs(
@@ -29,45 +60,56 @@ def resolve_tool_inputs(
 
 
 def get_df_cache(df: pd.DataFrame) -> dict[str, Any]:
-    """Return a mutable per-dataframe cache for deterministic tool reuse."""
-    cache = df.attrs.get("_phase2_tool_cache")
-    if not isinstance(cache, dict):
-        cache = {}
-        df.attrs["_phase2_tool_cache"] = cache
-    return cache
+    """Return a mutable per-dataframe cache for deterministic tool reuse (external to df.attrs)."""
+    with _DF_CACHE_LOCK:
+        df_id = _ensure_df_slot(df)
+        return _DF_CACHE_STORE[df_id]
 
 
 def get_df_cache_events(df: pd.DataFrame) -> list[dict[str, Any]]:
-    """Return cache events recorded for deterministic tool execution."""
-    events = df.attrs.get("_phase2_tool_cache_events")
-    if not isinstance(events, list):
-        events = []
-        df.attrs["_phase2_tool_cache_events"] = events
-    return events
+    """Return cache events recorded for deterministic tool execution (external to df.attrs)."""
+    with _DF_CACHE_LOCK:
+        df_id = _ensure_df_slot(df)
+        return _DF_EVENTS_STORE[df_id]
 
 
 def snapshot_cache_events(df: pd.DataFrame) -> int:
     """Return the current cache-event cursor for later diffing."""
-    return len(get_df_cache_events(df))
+    with _DF_CACHE_LOCK:
+        return len(get_df_cache_events(df))
 
 
 def collect_cache_events_since(df: pd.DataFrame, cursor: int) -> list[dict[str, Any]]:
     """Return cache events recorded after the provided cursor."""
-    return sanitize_json_like(get_df_cache_events(df)[cursor:])
+    with _DF_CACHE_LOCK:
+        return sanitize_json_like(list(get_df_cache_events(df)[cursor:]))
 
 
 def get_or_cache(df: pd.DataFrame, cache_key: str, factory: Callable[[], Any]) -> Any:
-    """Get cached value from dataframe attrs or compute and store it."""
-    cache = get_df_cache(df)
-    events = get_df_cache_events(df)
-    cache_status = "hit"
-    if cache_key not in cache:
-        cache[cache_key] = factory()
-        cache_status = "miss"
-    events.append({"cache_key": cache_key, "status": cache_status})
-    if len(events) > 200:
-        del events[:-200]
-    return cache[cache_key]
+    """Get cached value from dataframe attrs or compute and store it (thread-safe)."""
+    with _DF_CACHE_LOCK:
+        cache = get_df_cache(df)
+        events = get_df_cache_events(df)
+        if cache_key in cache:
+            value = cache[cache_key]
+            events.append({"cache_key": cache_key, "status": "hit"})
+            if len(events) > 200:
+                del events[:-200]
+            return value
+    computed = factory()
+    with _DF_CACHE_LOCK:
+        cache = get_df_cache(df)
+        events = get_df_cache_events(df)
+        if cache_key not in cache:
+            cache[cache_key] = computed
+            cache_status = "miss"
+        else:
+            computed = cache[cache_key]
+            cache_status = "hit"
+        events.append({"cache_key": cache_key, "status": cache_status})
+        if len(events) > 200:
+            del events[:-200]
+        return computed
 
 
 def sanitize_json_like(value: Any) -> Any:

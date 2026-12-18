@@ -5,11 +5,66 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from worker.contracts import format_compact_fact_line
 from tools.contracts import extract_compact_tool_summary
 
 
 def _json_block(payload: Any) -> str:
     return json.dumps(payload, indent=2, ensure_ascii=True)
+
+
+def _compact_json(payload: Any) -> str:
+    return json.dumps(payload, separators=(",", ":"), ensure_ascii=True)
+
+
+def format_verified_facts_table(
+    tool_events: list[dict[str, Any]],
+    *,
+    max_chars: int = 2500,
+) -> list[str]:
+    """Project ALL local tool events into a compact 1-line-per-fact table (<= max_chars).
+
+    Avoids the [-10:] amnesia window while using ~60-70% fewer tokens than indented JSON.
+    """
+    lines: list[str] = []
+    used = 0
+    for event in tool_events:
+        if not isinstance(event, dict):
+            continue
+        action = event.get("action") if isinstance(event.get("action"), dict) else {}
+        tool_result = event.get("tool_result") if isinstance(event.get("tool_result"), dict) else {}
+        observations = tool_result.get("observations") if isinstance(tool_result.get("observations"), dict) else {}
+        action_class = str(action.get("action_class") or event.get("tool_name") or "")
+        status = str(tool_result.get("status") or "error")
+        call_id = str(event.get("call_id") or "")
+        if status == "ok":
+            compact = extract_compact_tool_summary(action_class, observations)
+            signals = [str(s) for s in (observations.get("signals") or []) if str(s).strip()]
+            line = format_compact_fact_line(
+                call_id=call_id,
+                action_class=action_class,
+                feature_name=action.get("feature_name"),
+                related_feature_name=action.get("related_feature_name"),
+                compact_summary=compact,
+                signals=signals,
+                max_line_chars=155,
+            )
+        else:
+            lims = tool_result.get("limitations") if isinstance(tool_result.get("limitations"), list) else []
+            first_lim = lims[0] if lims and isinstance(lims[0], dict) else {}
+            code = str(first_lim.get("code") or status).strip()
+            msg = str(event.get("error_message") or first_lim.get("message") or status)[:80]
+            f1 = str(action.get("feature_name") or "__dataset__")
+            f2 = str(action.get("related_feature_name") or "").strip()
+            target_str = f"{f1}|{f2}" if f2 else f1
+            dnr = " [DO NOT RETRY]" if event.get("do_not_retry") else ""
+            line = f"[{call_id}] {action_class}({target_str}): ERROR({code}) {msg}{dnr}"
+        if used + len(line) + 1 > max_chars:
+            lines.append(f"... ({len(tool_events) - len(lines)} additional tool events omitted by char budget)")
+            break
+        lines.append(line)
+        used += len(line) + 1
+    return lines
 
 
 def _history_snapshot(tool_events: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -409,6 +464,168 @@ def _build_feature_summaries(
     return summaries
 
 
+def build_adaptive_worker_prompt(
+    *,
+    batch_id: str,
+    round_id: str,
+    worker_task: dict[str, Any],
+    local_context_records: list[dict[str, Any]],
+    action_guidance: list[dict[str, Any]],
+    tool_events: list[dict[str, Any]],
+    budget_rules: dict[str, Any],
+    current_step: int,
+    step_mode: str,
+    repair_note: str | None = None,
+    prior_response: str | None = None,
+    investigation_memory: dict[str, Any] | None = None,
+    batch_prior_facts: list[str] | None = None,
+    batch_prior_call_ids: set[str] | None = None,
+    task_progress_state: dict[str, Any] | None = None,
+) -> str:
+    """Compact Structured ReAct prompt with hard-capped 3-level memory and recency placement."""
+    task_id = str(worker_task.get("task_id") or "unknown_task")
+    hypothesis_id = str(worker_task.get("hypothesis_id") or "unknown_hypothesis")
+    max_steps = int(budget_rules.get("max_steps") or 10)
+    is_final = step_mode == "final_synthesis"
+    is_step1 = step_mode == "initial_plan_and_acquire"
+
+    inv_mem = _build_investigation_memory(investigation_memory)
+    # Trim verbose reasoning notes to 3 x 180 chars
+    if inv_mem.get("prior_step_reasoning"):
+        inv_mem["prior_step_reasoning"] = [
+            str(n)[:180] for n in inv_mem["prior_step_reasoning"][-3:]
+        ]
+
+    # Compact local context (strip redundant boilerplate while keeping refs & feature names)
+    compact_local_ctx = []
+    for rec in local_context_records:
+        if not isinstance(rec, dict):
+            continue
+        compact_local_ctx.append(
+            {
+                "context_ref": rec.get("context_ref"),
+                "feature_names": rec.get("feature_names", []),
+                "summary": str(rec.get("summary") or rec.get("observation_text") or "")[:260],
+            }
+        )
+
+    verified_table = format_verified_facts_table(tool_events, max_chars=2500)
+    prior_facts = list(batch_prior_facts or [])[:12]
+
+    sections: list[str] = [
+        "ROLE:",
+        "You are the Phase 3A Worker. Stay inside one bounded local worker task after Router and before Aggregation.",
+        "Acquire grounded empirical evidence to reduce uncertainty on this task while preserving epistemic caution and provenance integrity.",
+        "Use action_class values only (never exact tool names). Return exactly one valid JSON object (no markdown, no code fences).",
+        "",
+        "TASK:",
+        _compact_json(
+            {
+                "batch_id": batch_id,
+                "round_id": round_id,
+                "task_id": task_id,
+                "hypothesis_id": hypothesis_id,
+                "task_scope": worker_task.get("task_scope"),
+                "allowed_actions": worker_task.get("allowed_actions", []),
+                "local_context_refs": worker_task.get("local_context_refs", []),
+                "stop_conditions": worker_task.get("stop_conditions", []),
+            }
+        ),
+        "",
+        "ACTION_GUIDANCE:",
+        _compact_json(action_guidance),
+        "",
+        "LOCAL_CONTEXT:",
+        _compact_json(compact_local_ctx),
+        "",
+        "INVESTIGATION_MEMORY_AND_COVERAGE:",
+        _compact_json(inv_mem),
+    ]
+
+    if verified_table:
+        sections.extend([
+            "",
+            "VERIFIED_FACTS_TABLE (this worker's completed tool calls — cite these call_ids):",
+            *verified_table,
+        ])
+    else:
+        sections.extend(["", "VERIFIED_FACTS_TABLE: (none yet)"])
+
+    if prior_facts:
+        sections.extend([
+            "",
+            "BATCH_PRIOR_FACTS (already verified earlier in this batch — DO NOT re-execute these exact checks; you MAY cite their [call_id] directly in worker_result.evidence_refs):",
+            *prior_facts,
+        ])
+
+    # Place TASK_PROGRESS_STATE immediately before decision contract (anti-lost-in-the-middle)
+    progress = dict(task_progress_state or {})
+    progress.setdefault("current_step", current_step)
+    progress.setdefault("max_steps", max_steps)
+    progress.setdefault("step_mode", step_mode)
+    sections.extend([
+        "",
+        "TASK_PROGRESS_STATE:",
+        _compact_json(progress),
+    ])
+
+    if is_step1:
+        sections.extend([
+            "",
+            "STEP_INSTRUCTIONS (INITIAL PLAN + FIRST ACQUISITION):",
+            "1. In `reasoning`, briefly state your priority targets, key uncertainties, and why these initial actions best reduce uncertainty.",
+            "2. Return decision='action' with 1-4 non-redundant actions targeting unique (action_class, feature_name, related_feature_name) regardless of context_ref.",
+            "3. Never repeat any check already listed in BATCH_PRIOR_FACTS. Omit related_feature_name unless checking a feature pair (or passing up to 6 conditioning features for conditional_contribution_verification). For subgroup_stratification_verification, feature_name is the STRATIFYING feature (e.g. Destination Port, state) and optional related_feature_name is the TARGET tested inside each stratum — never swap them.",
+            "",
+            "OUTPUT CONTRACT:",
+            _render_action_contract(),
+        ])
+    elif not is_final:
+        sections.extend([
+            "",
+            "STEP_INSTRUCTIONS (ITERATIVE VERIFICATION OR EARLY FINISH):",
+            "1. In `reasoning`, interpret what changed from the latest VERIFIED_FACTS_TABLE, what gaps remain, and whether stop_conditions are now answered.",
+            "2. Choose decision='action' if untried, non-redundant checks in remaining_novel_actions meaningfully reduce uncertainty (you may follow up to 2 discovered partner features).",
+            "3. Choose decision='finish' early as soon as stop_conditions are satisfied or no high-value untried checks remain. When finishing, map each stop_condition in `reasoning` to satisfied (<call_id>) or unobservable.",
+            "4. Never repeat any canonical (action_class, feature_name, related_feature_name) already in VERIFIED_FACTS_TABLE or BATCH_PRIOR_FACTS, and never emit duplicate actions in the same step. For subgroup_stratification_verification, keep the grouping variable in feature_name and the target inside related_feature_name (do not swap them across steps).",
+            "",
+            "IF decision='action':",
+            _render_action_contract(),
+            "",
+            "IF decision='finish':",
+            _render_finish_contract(),
+            "status must be one of: completed, partial, failed, inconclusive.",
+            "evidence_refs must cite valid call_id values from VERIFIED_FACTS_TABLE or BATCH_PRIOR_FACTS.",
+        ])
+    else:
+        sections.extend([
+            "",
+            "STEP_INSTRUCTIONS (FINAL SYNTHESIS):",
+            "Return decision='finish' now. Do not propose actions.",
+            "Report ONLY metrics, signals, and sample sizes observed in VERIFIED_FACTS_TABLE or BATCH_PRIOR_FACTS.",
+            "Cite exact class supports when available and distinguish correlation, shortcut accuracy, and row-identical equivalence.",
+            "status must be one of: completed, partial, failed, inconclusive.",
+            "evidence_refs must contain one or more valid call_ids from VERIFIED_FACTS_TABLE or BATCH_PRIOR_FACTS (never context_refs like e1).",
+            "",
+            "OUTPUT CONTRACT:",
+            _render_finish_contract(),
+        ])
+
+    if repair_note:
+        sections.extend(["", "REPAIR_NOTE:", repair_note])
+        valid_call_ids = list(dict.fromkeys(
+            [str(ev.get("call_id")) for ev in tool_events if isinstance(ev, dict) and ev.get("call_id")]
+            + sorted(batch_prior_call_ids or ())
+        ))
+        if valid_call_ids:
+            sections.extend(["VALID_EVIDENCE_REFS:", _compact_json(valid_call_ids)])
+        if prior_response:
+            sections.extend(["PREVIOUS_INVALID_RESPONSE:", prior_response[:2000]])
+        sections.append("Fix every validation error above and return one valid JSON object now.")
+
+    return "\n".join(sections).strip() + "\n"
+
+
 def build_worker_prompt(
     *,
     batch_id: str,
@@ -422,7 +639,35 @@ def build_worker_prompt(
     repair_note: str | None = None,
     prior_response: str | None = None,
     investigation_memory: dict[str, Any] | None = None,
+    step_protocol: str = "legacy_staged",
+    step_mode_override: str | None = None,
+    batch_prior_facts: list[str] | None = None,
+    batch_prior_call_ids: set[str] | None = None,
+    task_progress_state: dict[str, Any] | None = None,
 ) -> str:
+    if step_protocol == "adaptive":
+        resolved_mode = step_mode_override or (
+            "final_synthesis"
+            if current_step >= int(budget_rules.get("max_steps") or 10)
+            else ("initial_plan_and_acquire" if current_step == 1 else "iterative_verification")
+        )
+        return build_adaptive_worker_prompt(
+            batch_id=batch_id,
+            round_id=round_id,
+            worker_task=worker_task,
+            local_context_records=local_context_records,
+            action_guidance=action_guidance,
+            tool_events=tool_events,
+            budget_rules=budget_rules,
+            current_step=current_step,
+            step_mode=resolved_mode,
+            repair_note=repair_note,
+            prior_response=prior_response,
+            investigation_memory=investigation_memory,
+            batch_prior_facts=batch_prior_facts,
+            batch_prior_call_ids=batch_prior_call_ids,
+            task_progress_state=task_progress_state,
+        )
     task_id = str(worker_task.get("task_id") or "unknown_task")
     hypothesis_id = str(worker_task.get("hypothesis_id")
                         or "unknown_hypothesis")

@@ -14,6 +14,7 @@ _CANONICAL_STATE_FIELDS = {
     "structural_substrate",
     "interpretive_hypotheses",
     "revision_log",
+    "verified_metrics_digest",
 }
 _AGGREGATION_HANDOFF_FIELDS = {
     "batch_id",
@@ -477,6 +478,26 @@ def validate_state_delta_record(
         if not _is_non_empty_string(reason):
             errors.append(_error(f"{field_prefix}.reason",
                           "reason must be a non-empty string."))
+
+    # Closure guard: empirical closure ('supported' / 'refuted') requires status in applied_updates
+    # when transitioning from another status, plus at least one valid evidence_ref.
+    if _is_non_empty_string(status):
+        norm_st = str(status).strip()
+        if norm_st in {"supported", "refuted"} and norm_st != current_status:
+            if not evidence_refs:
+                errors.append(
+                    _error(
+                        "status",
+                        f"Transition to '{norm_st}' requires at least one verified evidence_ref.",
+                    )
+                )
+            if "status" not in updated_fields:
+                errors.append(
+                    _error(
+                        "applied_updates",
+                        f"Transition from '{current_status}' to '{norm_st}' must be documented in applied_updates with field='status'.",
+                    )
+                )
 
     preserved_contradictions = _string_list(
         raw.get("preserved_contradictions"))

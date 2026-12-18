@@ -90,6 +90,7 @@ def build_final_batch_report_artifact_paths(
         "prompt_path": run_dir / "prompt.txt",
         "raw_response_path": run_dir / "raw_response.txt",
         "runtime_metrics_path": run_dir / "runtime_metrics.json",
+        "numeric_fidelity_path": run_dir / "numeric_fidelity_report.json",
     }
 
 
@@ -106,11 +107,14 @@ def save_final_batch_report_artifacts(
     rendered_prompt: str,
     raw_response: str,
     runtime_metrics: dict[str, Any],
+    numeric_fidelity: dict[str, Any] | None = None,
 ) -> dict[str, str]:
     _write_text(artifact_paths["report_path"], report_markdown)
     _write_text(artifact_paths["prompt_path"], rendered_prompt)
     _write_text(artifact_paths["raw_response_path"], raw_response)
     write_json(artifact_paths["runtime_metrics_path"], runtime_metrics)
+    if numeric_fidelity is not None and "numeric_fidelity_path" in artifact_paths:
+        write_json(artifact_paths["numeric_fidelity_path"], numeric_fidelity)
 
     component_payload = dict(component_run)
     component_payload["artifact_paths"] = {
@@ -283,6 +287,7 @@ def build_merger_artifact_paths(
         "prompt_path": run_dir / "prompt.txt",
         "raw_response_path": run_dir / "raw_response.txt",
         "runtime_metrics_path": run_dir / "runtime_metrics.json",
+        "numeric_fidelity_path": run_dir / "numeric_fidelity_report.json",
     }
 
 

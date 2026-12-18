@@ -101,6 +101,7 @@ def normalize_legacy_tool_result(
         observations["reason"] = legacy_result.get("reason")
 
     limitations: list[dict[str, Any]] = []
+    is_skipped = bool(legacy_result.get("skipped", False))
     if not legacy_result.get("ok", False):
         limitations.append(
             {
@@ -108,11 +109,22 @@ def normalize_legacy_tool_result(
                 "message": legacy_result.get("error_message") or "Tool execution failed.",
             }
         )
+    elif is_skipped:
+        limitations.append(
+            {
+                "code": "TOOL_DISABLED",
+                "message": str(legacy_result.get("reason") or "Tool was skipped by runtime configuration."),
+            }
+        )
+
+    resolved_status = "skipped" if (legacy_result.get("ok", False) and is_skipped) else (
+        "ok" if legacy_result.get("ok", False) else "error"
+    )
 
     return build_tool_result(
         call_id=call_id,
         tool_name=tool_name,
-        status="ok" if legacy_result.get("ok", False) else "error",
+        status=resolved_status,
         observations=observations,
         evidence_refs=list(evidence_refs or []),
         limitations=limitations,
@@ -191,6 +203,12 @@ def extract_compact_tool_summary(
             summary["row_equal_ratio"] = _round(metrics["row_equal_ratio"])
         if metrics.get("row_identical") is not None:
             summary["row_identical"] = bool(metrics["row_identical"])
+        if metrics.get("dedup_correlation") is not None:
+            summary["dedup_corr"] = _round(metrics["dedup_correlation"])
+        if isinstance(metrics.get("per_class_correlation"), dict) and metrics["per_class_correlation"]:
+            summary["per_class_corr"] = {
+                str(k): _round(v, 3) for k, v in list(metrics["per_class_correlation"].items())[:4]
+            }
         obs_pair = str(observations.get("feature_name") or "")
         if "|" in obs_pair:
             summary["pair"] = obs_pair
@@ -200,12 +218,41 @@ def extract_compact_tool_summary(
     elif "distribution_analysis" in name or name == "distribution_verification":
         if metrics.get("js_divergence") is not None:
             summary["js_divergence"] = _round(metrics["js_divergence"])
+        disjoint_cnt = metrics.get("disjoint_class_pair_count")
+        total_cnt = metrics.get("total_class_pair_count")
+        if isinstance(disjoint_cnt, int) and isinstance(total_cnt, int) and total_cnt > 0:
+            summary["disjoint_pairs"] = f"{disjoint_cnt}/{total_cnt}"
+            if disjoint_cnt == total_cnt:
+                summary["all_pairs_disjoint"] = True
+            elif disjoint_cnt > 0 or metrics.get("js_divergence_saturated"):
+                summary["any_disjoint_pair"] = True
+        elif metrics.get("js_divergence_saturated"):
+            summary["any_disjoint_pair"] = True
+        if metrics.get("support_overlap_ratio") is not None:
+            summary["mean_pair_overlap"] = _round(metrics["support_overlap_ratio"])
         dom = metrics.get("dominant_ratio") or metrics.get("dominant_ratio_by_class")
         if isinstance(dom, dict):
             summary["dominant_ratio"] = {str(k): _round(v) for k, v in dom.items()}
         ent = metrics.get("entropy") or metrics.get("entropy_by_class")
         if isinstance(ent, dict):
             summary["entropy"] = {str(k): _round(v) for k, v in ent.items()}
+        top_vals = metrics.get("top_values_per_class")
+        if isinstance(top_vals, dict):
+            compact_tops: dict[str, str] = {}
+            for cls_name, entries in top_vals.items():
+                if isinstance(entries, list) and entries:
+                    parts = [
+                        f"{e.get('value')}({round(float(e.get('share', 0))*100, 1)}%)"
+                        for e in entries[:2]
+                        if isinstance(e, dict)
+                    ]
+                    if parts:
+                        compact_tops[str(cls_name)] = ", ".join(parts)
+            if compact_tops:
+                summary["top_values"] = compact_tops
+        n_per_cls = metrics.get("n_samples_per_class")
+        if isinstance(n_per_cls, dict) and n_per_cls:
+            summary["n_per_class"] = {str(k): int(v) for k, v in n_per_cls.items()}
 
     elif "cardinality" in name:
         if "unique_values" in metrics:
@@ -214,14 +261,97 @@ def extract_compact_tool_summary(
             summary["cardinality_ratio"] = _round(metrics["cardinality_ratio"])
 
     elif "duplication" in name:
+        summary["match_scope"] = "exact_full_row_plus_feature_only_conflicts"
         if "duplicate_ratio" in metrics:
             summary["duplicate_ratio"] = _round(metrics["duplicate_ratio"])
         if "duplicate_count" in metrics:
             summary["duplicate_rows"] = metrics["duplicate_count"]
-        if isinstance(metrics.get("duplicate_count_per_class"), dict):
+        if metrics.get("duplicate_group_count") is not None:
+            summary["dup_groups"] = int(metrics["duplicate_group_count"])
+        if metrics.get("max_group_size") is not None:
+            summary["max_group"] = int(metrics["max_group_size"])
+        if metrics.get("feature_only_label_conflict_rows") is not None:
+            summary["label_conflict_rows"] = int(metrics["feature_only_label_conflict_rows"])
+        if metrics.get("feature_only_label_conflict_groups") is not None:
+            summary["conflict_groups"] = int(metrics["feature_only_label_conflict_groups"])
+        if isinstance(metrics.get("top_duplicate_groups"), list) and metrics["top_duplicate_groups"]:
+            top_g = metrics["top_duplicate_groups"][0]
+            summary["top_dup_group"] = f"n={top_g.get('count')} lbl={top_g.get('label')}"
+        if isinstance(metrics.get("top_conflict_groups"), list) and metrics["top_conflict_groups"]:
+            top_c = metrics["top_conflict_groups"][0]
+            summary["top_conflict_group"] = f"n={top_c.get('rows')} lbls={top_c.get('label_counts')}"
+        if isinstance(metrics.get("duplicate_rate_per_class"), dict) and metrics["duplicate_rate_per_class"]:
+            summary["dup_rate_per_class"] = {
+                str(k): _round(v, 4) for k, v in list(metrics["duplicate_rate_per_class"].items())[:5]
+            }
+        elif isinstance(metrics.get("duplicate_count_per_class"), dict):
             summary["duplicate_count_per_class"] = {
                 str(k): int(v) for k, v in metrics["duplicate_count_per_class"].items()
             }
+
+    elif "conditional" in name:
+        target_feat = metrics.get("target_feature")
+        if not target_feat:
+            raw_fn = str(observations.get("feature_name") or "")
+            if "|" in raw_fn:
+                target_feat = raw_fn.split("|", 1)[0]
+        if target_feat:
+            summary["target"] = str(target_feat)
+        if metrics.get("solo_balanced_accuracy") is not None:
+            summary["solo_acc"] = _round(metrics["solo_balanced_accuracy"])
+        if metrics.get("conditioning_balanced_accuracy") is not None:
+            summary["cond_acc"] = _round(metrics["conditioning_balanced_accuracy"])
+        if metrics.get("joint_balanced_accuracy") is not None:
+            summary["joint_acc"] = _round(metrics["joint_balanced_accuracy"])
+        if metrics.get("delta_balanced_accuracy") is not None:
+            summary["delta_acc"] = _round(metrics["delta_balanced_accuracy"])
+        if metrics.get("dedup_delta_balanced_accuracy") is not None:
+            summary["dedup_delta_acc"] = _round(metrics["dedup_delta_balanced_accuracy"])
+        if isinstance(metrics.get("conditioning_features"), list):
+            summary["cond_on"] = ",".join(str(x) for x in metrics["conditioning_features"][:5])
+
+    elif "subgroup" in name:
+        if metrics.get("rate_spread") is not None:
+            summary["rate_spread"] = _round(metrics["rate_spread"])
+        if metrics.get("unique_strata_count") is not None:
+            summary["unique_strata"] = int(metrics["unique_strata_count"])
+        subgroups = metrics.get("subgroups") or []
+        if isinstance(subgroups, list) and subgroups:
+            compact_subs = [
+                f"{s.get('value')}:n={s.get('n')},atk={round(float(s.get('attack_rate', 0))*100, 1)}%"
+                for s in subgroups[:3]
+                if isinstance(s, dict)
+            ]
+            if compact_subs:
+                summary["top_strata"] = " | ".join(compact_subs)
+            partner_accs = [
+                f"{s.get('value')}={s.get('within_stratum_partner_cv_acc')}"
+                for s in subgroups[:3]
+                if isinstance(s, dict) and s.get("within_stratum_partner_cv_acc") is not None
+            ]
+            if partner_accs:
+                summary["within_stratum_acc"] = ", ".join(partner_accs)
+        top_exact = metrics.get("top_exact_values") or []
+        if isinstance(top_exact, list) and top_exact:
+            exact_strs = [
+                f"{e.get('value')}:n={e.get('n')},atk={round(float(e.get('attack_rate', 0))*100, 1)}%"
+                for e in top_exact[:4]
+                if isinstance(e, dict)
+            ]
+            if exact_strs:
+                summary["top_exact"] = " | ".join(exact_strs)
+
+    elif "row_order" in name or name == "order_structure_verification":
+        if metrics.get("row_position_cv_balanced_accuracy") is not None:
+            summary["pos_cv_acc"] = _round(metrics["row_position_cv_balanced_accuracy"])
+        if metrics.get("runs_z_score") is not None:
+            summary["runs_z"] = _round(metrics["runs_z_score"], 2)
+        if metrics.get("runs_count") is not None:
+            summary["runs"] = int(metrics["runs_count"])
+        if metrics.get("mean_block_length") is not None:
+            summary["mean_block"] = _round(metrics["mean_block_length"], 1)
+        if metrics.get("max_block_length") is not None:
+            summary["max_block"] = int(metrics["max_block_length"])
 
     elif "neighborhood" in name or name == "local_consistency_verification":
         if "inconsistency_rate" in metrics:
@@ -230,6 +360,10 @@ def extract_compact_tool_summary(
             summary["duplicate_conflict_rate"] = _round(metrics["duplicate_conflict_rate"])
         if "boundary_instability_rate" in metrics:
             summary["boundary_instability_rate"] = _round(metrics["boundary_instability_rate"])
+        if metrics.get("mode"):
+            summary["mode"] = str(metrics["mode"])
+        if metrics.get("feature_space_dim") is not None:
+            summary["dim"] = int(metrics["feature_space_dim"])
 
     elif "dependency_concentration" in name or name == "dependency_contextualization":
         if "concentration_index" in metrics:

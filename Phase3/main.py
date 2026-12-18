@@ -8,7 +8,11 @@ from typing import Callable
 
 from config import DATA_DIR
 from phase3_runtime.orchestrator import run_phase3a_batch
-from utils.openai_response import build_responses_create_kwargs, extract_response_text
+from utils.openai_response import (
+    build_responses_create_kwargs,
+    extract_response_text,
+    usage_component_scope,
+)
 
 DEFAULT_OBJECTIVE = (
     "Audit the dataset partition for potential design artefacts (determinism, "
@@ -27,7 +31,6 @@ PHASE3A_RUNTIME_COMPONENTS: tuple[str, ...] = (
     "aggregation",
     "state_manager",
     "critic",
-    "final_batch_auditor",
     "final_batch_report",
     "round_report",
 )
@@ -87,13 +90,24 @@ def _build_phase3a_llm_callables(
     component_model_names: dict[str, str] | None = None,
 ) -> dict[str, Callable[[str], str]]:
     component_models = dict(component_model_names or {})
-    callable_cache: dict[str, Callable[[str], str]] = {}
+    base_callables: dict[str, Callable[[str], str]] = {}
     llm_callables: dict[str, Callable[[str], str]] = {}
     for component_name in PHASE3A_RUNTIME_COMPONENTS:
         target_model_name = str(component_models.get(component_name) or model_name).strip() or model_name
-        if target_model_name not in callable_cache:
-            callable_cache[target_model_name] = _build_openai_llm_callable(target_model_name, temperature)
-        llm_callables[component_name] = callable_cache[target_model_name]
+        if target_model_name not in base_callables:
+            base_callables[target_model_name] = _build_openai_llm_callable(target_model_name, temperature)
+        base_fn = base_callables[target_model_name]
+
+        def _scoped_call(
+            prompt_text: str,
+            *,
+            _fn: Callable[[str], str] = base_fn,
+            _comp: str = component_name,
+        ) -> str:
+            with usage_component_scope(_comp):
+                return _fn(prompt_text)
+
+        llm_callables[component_name] = _scoped_call
     return llm_callables
 
 
@@ -126,7 +140,7 @@ def main_phase3a_batch() -> dict[str, object]:
     worker_model_name = os.environ.get("PHASE3A_WORKER_MODEL")
     synthesis_model_name = os.environ.get("PHASE3A_SYNTHESIS_MODEL")
     execution_mode = os.environ.get("PHASE3A_EXECUTION_MODE", "full_batch")
-    enable_critic = os.environ.get("PHASE3A_ENABLE_CRITIC", "0") != "0"
+    enable_critic = os.environ.get("PHASE3A_ENABLE_CRITIC", "1") != "0"
     batch_id = os.environ.get("PHASE3A_BATCH_ID")
     log_dir = os.environ.get("PHASE3A_LOG_DIR")
 
@@ -141,7 +155,6 @@ def main_phase3a_batch() -> dict[str, object]:
             "aggregation": synthesis_model_name,
             "state_manager": synthesis_model_name,
             "critic": synthesis_model_name,
-            "final_batch_auditor": synthesis_model_name,
             "final_batch_report": synthesis_model_name,
             "round_report": synthesis_model_name,
         }.items()

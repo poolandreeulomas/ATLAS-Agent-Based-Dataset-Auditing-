@@ -701,6 +701,7 @@ def run_inter_hypothesis_aggregation(
     replay_of: str | None = None,
     caller_mode: str = "cli",
     max_retries: int = 1,
+    use_llm: bool = False,
 ) -> dict[str, Any]:
     normalized_batch_id = _string_value(batch_id) or "unknown_batch"
     normalized_round_id = _string_value(round_id) or "unknown_round"
@@ -722,70 +723,89 @@ def run_inter_hypothesis_aggregation(
         "parsed_output", "Parsed output was not produced.")
     retries_used = 0
     retry_events: list[dict[str, Any]] = []
+    deterministic_mode = not bool(use_llm)
 
     start_time = perf_counter()
     phase_start("inter_hypothesis_aggregation",
                 batch_id=normalized_batch_id, round_id=normalized_round_id)
     try:
-        callable_to_use = llm_callable or _llm_callable_for(
-            model_name, temperature)
-        attempt_limit = 1 + max(0, int(max_retries))
-        repair_feedback: str | None = None
-        prior_response: str | None = None
-        for attempt in range(attempt_limit):
-            prompt_text = build_inter_hypothesis_prompt(
-                batch_id=normalized_batch_id,
-                round_id=normalized_round_id,
+        if deterministic_mode:
+            parsed_core = {
+                "batch_id": normalized_batch_id,
+                "round_id": normalized_round_id,
+                "selected_hypothesis_ids": normalized_selected_ids,
+                "source_hypothesis_records": source_hypothesis_records,
+            }
+            raw_response_text = _json_block(parsed_core)
+            parse_validation = {"ok": True, "errors": [], "warnings": []}
+            core_validation = validate_inter_hypothesis_artifact(
+                parsed_core,
+                expected_batch_id=normalized_batch_id,
+                expected_round_id=normalized_round_id,
                 selected_hypothesis_ids=normalized_selected_ids,
-                source_hypothesis_records=source_hypothesis_records,
-                repair_feedback=repair_feedback,
-                prior_response=prior_response,
+                source_aggregation_bundles=source_aggregation_bundles,
             )
-            raw_response_text = str(callable_to_use(prompt_text) or "")
-            parsed_core = {}
-            core_validation = _report_error(
-                "parsed_output", "Parsed output was not produced.")
-            try:
-                parsed_core = parse_inter_hypothesis_response(raw_response_text)
-                parse_validation = {"ok": True, "errors": [], "warnings": []}
-                core_validation = validate_inter_hypothesis_artifact(
-                    parsed_core,
-                    expected_batch_id=normalized_batch_id,
-                    expected_round_id=normalized_round_id,
+        else:
+            callable_to_use = llm_callable or _llm_callable_for(
+                model_name, temperature)
+            attempt_limit = 1 + max(0, int(max_retries))
+            repair_feedback: str | None = None
+            prior_response: str | None = None
+            for attempt in range(attempt_limit):
+                prompt_text = build_inter_hypothesis_prompt(
+                    batch_id=normalized_batch_id,
+                    round_id=normalized_round_id,
                     selected_hypothesis_ids=normalized_selected_ids,
-                    source_aggregation_bundles=source_aggregation_bundles,
+                    source_hypothesis_records=source_hypothesis_records,
+                    repair_feedback=repair_feedback,
+                    prior_response=prior_response,
                 )
-            except ValueError as exc:
-                parse_validation = _report_error("raw_response", str(exc))
-                exception("inter_hypothesis_aggregation",
-                          exc, round_id=normalized_round_id)
+                raw_response_text = str(callable_to_use(prompt_text) or "")
+                parsed_core = {}
+                core_validation = _report_error(
+                    "parsed_output", "Parsed output was not produced.")
+                try:
+                    parsed_core = parse_inter_hypothesis_response(raw_response_text)
+                    parse_validation = {"ok": True, "errors": [], "warnings": []}
+                    core_validation = validate_inter_hypothesis_artifact(
+                        parsed_core,
+                        expected_batch_id=normalized_batch_id,
+                        expected_round_id=normalized_round_id,
+                        selected_hypothesis_ids=normalized_selected_ids,
+                        source_aggregation_bundles=source_aggregation_bundles,
+                    )
+                except ValueError as exc:
+                    parse_validation = _report_error("raw_response", str(exc))
+                    exception("inter_hypothesis_aggregation",
+                              exc, round_id=normalized_round_id)
 
-            attempt_ok = bool(parse_validation.get("ok", False)) and bool(
-                core_validation.get("ok", False))
-            if attempt_ok or attempt + 1 >= attempt_limit:
-                break
+                attempt_ok = bool(parse_validation.get("ok", False)) and bool(
+                    core_validation.get("ok", False))
+                if attempt_ok or attempt + 1 >= attempt_limit:
+                    break
 
-            combined_errors = list(parse_validation.get("errors", [])) + list(
-                core_validation.get("errors", []))
-            error_summary = "; ".join(
-                f"{item.get('field', 'unknown')}: {item.get('message', '')}"
-                for item in combined_errors[:8]
-            ) or "Validation failed."
-            retries_used += 1
-            retry_events.append(
-                {
-                    "attempt": attempt + 1,
-                    "error_count": len(combined_errors),
-                    "error_summary": error_summary,
-                }
-            )
-            repair_feedback = error_summary
-            prior_response = raw_response_text
+                combined_errors = list(parse_validation.get("errors", [])) + list(
+                    core_validation.get("errors", []))
+                error_summary = "; ".join(
+                    f"{item.get('field', 'unknown')}: {item.get('message', '')}"
+                    for item in combined_errors[:8]
+                ) or "Validation failed."
+                retries_used += 1
+                retry_events.append(
+                    {
+                        "attempt": attempt + 1,
+                        "error_count": len(combined_errors),
+                        "error_summary": error_summary,
+                    }
+                )
+                repair_feedback = error_summary
+                prior_response = raw_response_text
     except Exception as exc:  # pragma: no cover
         parse_validation = _report_error("runtime", str(exc))
         exception("inter_hypothesis_aggregation",
                   exc, round_id=normalized_round_id)
 
+    effective_model_name = "deterministic" if deterministic_mode else model_name
     canonical_ok = bool(parse_validation.get("ok", False)) and bool(
         core_validation.get("ok", False))
     component_run = {
@@ -799,7 +819,7 @@ def run_inter_hypothesis_aggregation(
         "authoritative_status": canonical_ok,
         "selected_hypothesis_count": len(normalized_selected_ids),
         "source_hypothesis_count": len(source_hypothesis_records),
-        "model_name": model_name,
+        "model_name": effective_model_name,
         "temperature": temperature,
         "caller_mode": caller_mode,
         "replay_of": replay_of,
@@ -809,7 +829,7 @@ def run_inter_hypothesis_aggregation(
         "round_id": normalized_round_id,
         "selected_hypothesis_count": len(normalized_selected_ids),
         "source_hypothesis_count": len(source_hypothesis_records),
-        "model_name": model_name,
+        "model_name": effective_model_name,
         "temperature": temperature,
         "duration_ms": round((perf_counter() - start_time) * 1000.0, 3),
         "status": component_run["status"],
@@ -832,7 +852,7 @@ def run_inter_hypothesis_aggregation(
         "prompt_version": PROMPT_VERSION,
         "replay_of": replay_of,
         "fresh_execution": replay_of is None,
-        "deterministic": False,
+        "deterministic": deterministic_mode,
         "source_aggregation_count": len(source_aggregation_bundles),
     }
     validation_report = {

@@ -94,77 +94,162 @@ def analyze_feature_by_class(df, feature, label_col="Label"):
 # ============================================================
 
 def distribution_metrics(df, feature, label_col="Label"):
-    """Computes class-conditioned distribution metrics.
+    """Computes class-conditioned distribution metrics without global-binning distortion.
 
-    Supports discrete features directly, applies 20-quantile global binning for
-    high-cardinality continuous float features, and computes JS divergence for
-    single-class (0.0), binary, and multi-class (max pairwise JSD) partitions.
+    Per-class concentration (dominant_ratio, entropy) uses exact values when a class
+    has <= 50 distinct values (avoiding artificial collapse of small classes like
+    Heartbleed) and adaptive per-class quantiles otherwise. Cross-class JS distance
+    is computed on a shared support grid in base 2 (bounded in [0.0, 1.0]) alongside
+    explicit support-overlap diagnostics.
     """
 
     results = {}
-    distributions = {}
+    shared_distributions = {}
+    inverse_codebook = (
+        (df.attrs.get("categorical_inverse_codebooks") or {}).get(str(feature), {})
+        if hasattr(df, "attrs") and isinstance(df.attrs, dict)
+        else {}
+    )
 
-    series_all = df[feature]
+    series_all = pd.to_numeric(df[feature], errors="coerce").replace([np.inf, -np.inf], np.nan)
     is_continuous = (
-        pd.api.types.is_float_dtype(series_all)
+        pd.api.types.is_float_dtype(df[feature])
         and int(series_all.nunique(dropna=True)) > 50
     )
 
-    bin_edges = None
+    shared_bin_edges = None
     if is_continuous:
-        finite_vals = pd.to_numeric(series_all, errors="coerce").to_numpy(dtype=float)
+        finite_vals = series_all.to_numpy(dtype=float)
         finite_vals = finite_vals[np.isfinite(finite_vals)]
         if finite_vals.size > 0:
             edges = np.unique(np.nanquantile(finite_vals, np.linspace(0.0, 1.0, 21)))
             if len(edges) >= 2:
-                bin_edges = edges
+                shared_bin_edges = edges
+
+    def _decode_val(raw_val):
+        if inverse_codebook:
+            try:
+                int_key = str(int(raw_val))
+                if int_key in inverse_codebook:
+                    return f"{inverse_codebook[int_key]} (code={int_key})"
+            except (TypeError, ValueError):
+                pass
+        if isinstance(raw_val, (float, np.floating)):
+            return round(float(raw_val), 4)
+        if isinstance(raw_val, (int, np.integer)):
+            return int(raw_val)
+        return str(raw_val)
 
     for label in df[label_col].unique():
         label_key = str(label)
-        subset = df[df[label_col] == label][feature].dropna()
-        if bin_edges is not None and not subset.empty:
-            numeric_sub = pd.to_numeric(subset, errors="coerce")
-            binned = pd.cut(numeric_sub, bins=bin_edges, include_lowest=True)
-            value_counts = binned.value_counts(normalize=True)
-            value_counts = value_counts[value_counts > 0]
-        else:
-            value_counts = subset.value_counts(normalize=True)
+        subset = series_all[df[label_col] == label].dropna()
+        n_samples = int(len(subset))
 
-        distributions[label_key] = value_counts
-
-        if value_counts.empty:
-            results[label_key] = {"dominant_ratio": 0.0, "entropy": 0.0}
-        else:
+        if subset.empty:
+            shared_distributions[label_key] = pd.Series(dtype=float)
             results[label_key] = {
-                "dominant_ratio": float(value_counts.max()),
-                "entropy": float(entropy(value_counts)),
+                "dominant_ratio": 0.0,
+                "entropy": 0.0,
+                "n_samples": 0,
+                "unique_values": 0,
+                "discretization_mode": "empty",
+                "top_values": [],
             }
+            continue
+
+        # Per-class exact vs adaptive local quantile concentration (aligned with nunique)
+        raw_counts = subset.value_counts(dropna=True)
+        raw_unique = int(len(raw_counts))
+        top_values = [
+            {
+                "value": _decode_val(val),
+                "count": int(cnt),
+                "share": round(float(cnt / n_samples), 4),
+            }
+            for val, cnt in raw_counts.head(5).items()
+        ]
+
+        if raw_unique <= 50:
+            local_dist = raw_counts / float(n_samples)
+            discretization_mode = "exact"
+        else:
+            local_vals = subset.to_numpy(dtype=float)
+            n_bins = min(20, max(2, int(np.sqrt(n_samples))))
+            local_edges = np.unique(np.nanquantile(local_vals, np.linspace(0.0, 1.0, n_bins + 1)))
+            if len(local_edges) >= 2:
+                local_binned = pd.cut(subset, bins=local_edges, include_lowest=True)
+                local_dist = local_binned.value_counts(normalize=True)
+                local_dist = local_dist[local_dist > 0]
+                discretization_mode = "per_class_quantile"
+            else:
+                local_dist = raw_counts / float(n_samples)
+                discretization_mode = "exact"
+
+        results[label_key] = {
+            "dominant_ratio": float(local_dist.max()) if not local_dist.empty else 0.0,
+            "entropy": float(entropy(local_dist)) if not local_dist.empty else 0.0,
+            "n_samples": n_samples,
+            "unique_values": raw_unique,
+            "discretization_mode": discretization_mode,
+            "top_values": top_values,
+        }
+
+        # Shared-support distribution for cross-class JS distance
+        if shared_bin_edges is not None:
+            binned = pd.cut(subset, bins=shared_bin_edges, include_lowest=True)
+            shared_vc = binned.value_counts(normalize=True)
+            shared_vc = shared_vc[shared_vc > 0]
+        else:
+            shared_vc = raw_counts / float(n_samples)
+        shared_distributions[label_key] = shared_vc
 
     # Align non-empty distributions to shared support
-    valid_labels = [lbl for lbl, dist in distributions.items() if not dist.empty]
-    all_values = set().union(*[distributions[lbl].index for lbl in valid_labels]) if valid_labels else set()
+    valid_labels = [lbl for lbl, dist in shared_distributions.items() if not dist.empty]
+    all_values = (
+        set().union(*[shared_distributions[lbl].index for lbl in valid_labels])
+        if valid_labels
+        else set()
+    )
 
     aligned = []
     for label in valid_labels:
-        dist = distributions[label]
+        dist = shared_distributions[label]
         aligned_dist = [float(dist.get(v, 0.0)) for v in all_values]
         if sum(aligned_dist) > 0:
             aligned.append(aligned_dist)
 
+    disjoint_pairs = 0
+    total_pairs = 0
+    overlap_scores: list[float] = []
     if len(aligned) == 1:
         results["js_divergence"] = 0.0
-    elif len(aligned) == 2:
-        jsd = jensenshannon(aligned[0], aligned[1])
-        results["js_divergence"] = float(jsd) if np.isfinite(jsd) else 0.0
-    elif len(aligned) > 2:
+    elif len(aligned) >= 2:
         pairwise_jsds = []
         for idx_a, idx_b in combinations(range(len(aligned)), 2):
-            jsd = jensenshannon(aligned[idx_a], aligned[idx_b])
+            total_pairs += 1
+            p_arr = np.asarray(aligned[idx_a], dtype=float)
+            q_arr = np.asarray(aligned[idx_b], dtype=float)
+            overlap = float(np.minimum(p_arr, q_arr).sum())
+            overlap_scores.append(overlap)
+            if overlap <= 1e-12:
+                disjoint_pairs += 1
+            jsd = jensenshannon(p_arr, q_arr, base=2.0)
             if np.isfinite(jsd):
                 pairwise_jsds.append(float(jsd))
         results["js_divergence"] = max(pairwise_jsds) if pairwise_jsds else None
     else:
         results["js_divergence"] = None
+
+    results["js_divergence_base"] = 2
+    results["js_divergence_saturated"] = bool(
+        isinstance(results.get("js_divergence"), (int, float))
+        and float(results["js_divergence"]) >= 0.9999
+    )
+    results["disjoint_class_pair_count"] = int(disjoint_pairs)
+    results["total_class_pair_count"] = int(total_pairs)
+    results["support_overlap_ratio"] = (
+        round(float(np.mean(overlap_scores)), 4) if overlap_scores else None
+    )
 
     return results
 
@@ -274,13 +359,59 @@ def analyze_partition(
     else:
         label_col = _resolve_label_column(df)
 
+    # Capture auxiliary stratification columns (e.g., attack_cat) before dropping ignored columns
+    aux_cols_data: dict[str, pd.Series] = {}
+    for aux_col in (cfg.auxiliary_stratification_columns if cfg else []):
+        if aux_col in df.columns and aux_col != label_col:
+            aux_cols_data[aux_col] = df[aux_col].fillna("__MISSING__").astype(str).str.strip()
+
     # Drop configured ignored columns and encode non-numeric metadata if enabled
     ignored_cols = [c for c in (cfg.ignored_columns if cfg else []) if c in df.columns and c != label_col]
     if ignored_cols:
         df = df.drop(columns=ignored_cols)
+    encoding_meta: dict[str, Any] = {}
     if cfg and cfg.non_numeric_policy == "encode_metadata":
         effective_cfg = dataclass_replace(cfg, label_column=label_col) if cfg.label_column != label_col else cfg
-        df, _ = _encode_non_numeric_columns(df, effective_cfg)
+        df, encoding_meta = _encode_non_numeric_columns(df, effective_cfg)
+        df.attrs["categorical_codebooks"] = encoding_meta.get("categorical_codebooks", {})
+        df.attrs["categorical_inverse_codebooks"] = encoding_meta.get("categorical_inverse_codebooks", {})
+        df.attrs["encoded_metadata_columns"] = encoding_meta.get("encoded_metadata_columns", {})
+    if aux_cols_data:
+        df.attrs["auxiliary_columns"] = {k: v.to_numpy() for k, v in aux_cols_data.items()}
+        partition_results["auxiliary_class_distribution"] = {
+            aux_name: {str(k): int(v) for k, v in aux_series.value_counts().items()}
+            for aux_name, aux_series in aux_cols_data.items()
+        }
+        # Capture top decoded categorical associations per auxiliary class (e.g., Generic -> service=dns)
+        inv_codebooks = encoding_meta.get("categorical_inverse_codebooks", {})
+        aux_cat_profiles: dict[str, Any] = {}
+        for aux_name, aux_series in aux_cols_data.items():
+            for cat_col, inv_map in inv_codebooks.items():
+                if cat_col not in df.columns:
+                    continue
+                col_profile: dict[str, Any] = {}
+                for aux_label, aux_count in aux_series.value_counts().head(10).items():
+                    sub_vals = df.loc[aux_series == aux_label, cat_col]
+                    if sub_vals.empty:
+                        continue
+                    vc = sub_vals.value_counts()
+                    top_code = str(int(vc.index[0]))
+                    top_cnt = int(vc.iloc[0])
+                    share = round(float(top_cnt / len(sub_vals)), 4)
+                    if share >= 0.70 and int(aux_count) >= 50:
+                        col_profile[str(aux_label)] = {
+                            "n": int(aux_count),
+                            "top_value": inv_map.get(top_code, top_code),
+                            "count": top_cnt,
+                            "share": share,
+                        }
+                if col_profile:
+                    aux_cat_profiles[f"{aux_name}->{cat_col}"] = col_profile
+        if aux_cat_profiles:
+            partition_results["auxiliary_categorical_profiles"] = aux_cat_profiles
+    if encoding_meta:
+        partition_results["categorical_codebooks"] = encoding_meta.get("categorical_codebooks", {})
+        partition_results["encoded_metadata_columns"] = encoding_meta.get("encoded_metadata_columns", {})
 
     # ---- Basic metadata ----
     partition_results["basic_info"] = {
@@ -315,39 +446,94 @@ def analyze_partition(
     partition_results["basic_info"]["n_classes"] = int(df[label_col].nunique(dropna=True))
     partition_results["basic_info"]["binary_class_counts"] = binary_counts
 
+    # ---- Fast per-class diversity asymmetry scan across ALL numeric features ----
+    all_numeric_cols = [
+        c for c in df.select_dtypes(include="number").columns.tolist()
+        if c not in {"Label_bin", label_col}
+    ]
+    class_diversity_contrast: dict[str, dict[str, Any]] = {}
+    if df[label_col].nunique(dropna=True) > 1 and all_numeric_cols:
+        class_counts = df[label_col].value_counts(dropna=True)
+        well_supported = [cls for cls, cnt in class_counts.items() if int(cnt) >= 100]
+        eval_classes = set(well_supported) if len(well_supported) >= 2 else set(class_counts.index.tolist())
+        min_support_used = 100 if len(well_supported) >= 2 else 1
+        grouped_nunique = df.groupby(label_col, observed=False)[all_numeric_cols].nunique(dropna=True)
+        for col in all_numeric_cols:
+            col_counts = grouped_nunique[col].to_dict()
+            eval_vals = [
+                int(v) for cls, v in col_counts.items()
+                if cls in eval_classes and v is not None
+            ]
+            if not eval_vals:
+                eval_vals = [int(v) for v in col_counts.values() if v is not None]
+            if not eval_vals:
+                continue
+            min_u = min(eval_vals)
+            max_u = max(eval_vals)
+            contrast = round(float(max_u / max(1, min_u)), 2) if max_u > 1 else 1.0
+            class_diversity_contrast[col] = {
+                "min_class_unique": min_u,
+                "max_class_unique": max_u,
+                "contrast_ratio": contrast,
+                "evaluated_min_class_support": min_support_used,
+                "per_class_unique": {str(k): int(v) for k, v in col_counts.items()},
+            }
+    partition_results["class_diversity_contrast"] = class_diversity_contrast
+
     # If all rows have the same class, correlation and binary screening cannot run
+    corr_map_all: dict[str, float] = {}
+    nonlinear_scores: dict[str, float] = {}
     if df["Label_bin"].nunique() > 1:
         corr_series = df.corr(numeric_only=True)["Label_bin"].abs()
         corr_series = corr_series.drop(labels=[c for c in ("Label_bin", label_col) if c in corr_series.index])
         corr_series = corr_series.sort_values(ascending=False)
-        linear_top = corr_series.dropna().head(5).index.tolist()
+        corr_map_all = {str(k): round(float(v), 4) for k, v in corr_series.dropna().items()}
+        linear_top = corr_series.dropna().head(6).index.tolist()
 
         nonlinear_scores = _fast_nonlinear_shortcut_scores(
             df,
             target_col="Label_bin",
             exclude_cols={"Label_bin", label_col},
         )
-        nonlinear_top = list(nonlinear_scores.keys())[:5]
+        nonlinear_top = list(nonlinear_scores.keys())[:8]
         partition_results["shortcut_screening"] = dict(list(nonlinear_scores.items())[:8])
+        partition_results["shortcut_screening_all"] = dict(nonlinear_scores)
+
+        # Stratified top_features (up to 16): shortcuts + linear + diversity asymmetry + encoded categoricals
+        asymmetry_top = [
+            col for col, info in sorted(
+                class_diversity_contrast.items(),
+                key=lambda item: (-float(item[1]["contrast_ratio"]), item[1]["min_class_unique"], item[0]),
+            )
+            if info["contrast_ratio"] >= 10.0 and info["min_class_unique"] <= 20
+        ][:4]
+        encoded_cat_top = [
+            col for col in (encoding_meta.get("categorical_codebooks") or {}).keys()
+            if col in all_numeric_cols
+        ][:2]
 
         merged_top: list[str] = []
-        for feat in nonlinear_top[:4] + linear_top[:4] + nonlinear_top[4:] + linear_top[4:]:
+        for feat in (
+            nonlinear_top[:6]
+            + linear_top[:4]
+            + asymmetry_top[:4]
+            + encoded_cat_top[:2]
+            + nonlinear_top[6:]
+            + linear_top[4:]
+        ):
             if feat not in merged_top:
                 merged_top.append(feat)
-            if len(merged_top) >= 8:
+            if len(merged_top) >= 16:
                 break
         top_features = merged_top
     else:
         top_features = []
         partition_results["shortcut_screening"] = {}
+        partition_results["shortcut_screening_all"] = {}
 
     # Fallback to valid numeric features if correlation didn't yield features
     if not top_features:
-        numeric_candidates = [
-            c for c in df.select_dtypes(include="number").columns.tolist()
-            if c not in {"Label_bin", label_col}
-        ]
-        top_features = numeric_candidates[:5]
+        top_features = all_numeric_cols[:8]
 
     partition_results["top_features"] = top_features
     partition_results["feature_analysis"] = {}
@@ -362,8 +548,23 @@ def analyze_partition(
     partition_results["feature_redundancy"] = detect_feature_redundancy(feature_only_df)
     partition_results["feature_cardinality"] = feature_cardinality(feature_only_df)
 
+    # ---- Full-feature compact coverage table (100% of numeric/encoded features) ----
+    card_map = partition_results["feature_cardinality"]
+    coverage_table: dict[str, dict[str, Any]] = {}
+    for col in all_numeric_cols:
+        c_info = card_map.get(col, {}) if isinstance(card_map, dict) else {}
+        d_info = class_diversity_contrast.get(col, {})
+        coverage_table[col] = {
+            "unique_values": c_info.get("unique_values"),
+            "shortcut_acc": nonlinear_scores.get(col),
+            "label_corr": corr_map_all.get(col),
+            "min_class_unique": d_info.get("min_class_unique"),
+            "max_class_unique": d_info.get("max_class_unique"),
+        }
+    partition_results["feature_coverage_table"] = coverage_table
+
     # ---- Distribution metrics (profile top hybrid features uniformly) ----
-    dist_candidates = [feat for feat in top_features[:4] if feat in df.columns]
+    dist_candidates = [feat for feat in top_features[:6] if feat in df.columns]
     if dist_candidates:
         partition_results["distribution_metrics"] = {
             feat: distribution_metrics(df, feat, label_col=label_col)

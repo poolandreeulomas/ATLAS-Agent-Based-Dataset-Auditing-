@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from data.dataset_config import DatasetConfig, get_default_dataset_config
-from judge.context_loader import get_judge_partition_context, resolve_judge_partition_phenomenon
+from data.partition_context import resolve_partition_phenomenon
 from semantic_extraction.input_builder import build_partition_context
 from state.schema import CanonicalBatchState
 
@@ -67,13 +67,12 @@ def _int_value(value: Any, default: int = 0) -> int:
 
 # ─── Responsibility 1: Build Partition Audit Context ──────────────────────
 
-def build_partition_audit_context(partition_name: str) -> dict[str, Any]:
-    """Build partition audit context using existing partition descriptors.
-
-    Reuses `judge.context_loader.get_judge_partition_context()` and
-    `semantic_extraction.input_builder.build_partition_context()`.
-    """
-    raw_context = build_partition_context(partition_name)
+def build_partition_audit_context(
+    partition_name: str,
+    dataset_config: DatasetConfig | None = None,
+) -> dict[str, Any]:
+    """Build partition audit context using existing partition descriptors."""
+    raw_context = build_partition_context(partition_name, dataset_config=dataset_config)
 
     semantics = _string_list(raw_context.get("partition_semantics", []))
     expected_properties = _string_list(
@@ -116,7 +115,7 @@ def build_intended_behavioral_scenario(
     Uses the dataset config description as dataset-specific context.
     """
     cfg = dataset_config or get_default_dataset_config()
-    phenomenon = resolve_judge_partition_phenomenon(partition_name)
+    phenomenon = resolve_partition_phenomenon(partition_name)
 
     scenario = None
     if phenomenon and phenomenon in PARTITION_SCENARIOS:
@@ -178,7 +177,14 @@ def build_researcher_audit_context(
         if record.applied_updates:
             for update in record.applied_updates:
                 if isinstance(update, dict):
-                    desc = update.get("description") or ""
+                    desc = str(update.get("description") or "").strip()
+                    if not desc:
+                        field_name = str(update.get("field") or "").strip()
+                        reason = str(update.get("reason") or "").strip()
+                        if field_name and reason:
+                            desc = f"{field_name}: {reason}"
+                        elif reason:
+                            desc = reason
                     if desc:
                         major_updates.append(_strip_internal_ids(desc))
                 elif isinstance(update, str):
@@ -265,15 +271,24 @@ def build_structural_context(
 ) -> dict[str, Any]:
     substrate = canonical_state.structural_substrate or {}
 
+    regions_out: list[str] = []
+    for r in substrate.get("compressed_regions", []):
+        if isinstance(r, dict):
+            summary_txt = _strip_internal_ids(r.get("summary", r))
+            patterns = [
+                _strip_internal_ids(p)
+                for p in (r.get("supporting_patterns") or [])
+                if isinstance(p, str) and p.strip()
+            ]
+            if patterns:
+                regions_out.append(f"{summary_txt} Supporting patterns: {'; '.join(patterns[:4])}")
+            else:
+                regions_out.append(summary_txt)
+        else:
+            regions_out.append(_strip_internal_ids(r))
+
     return {
-        "structural_regions": [
-            _strip_internal_ids(
-                r.get("summary", r)
-                if isinstance(r, dict)
-                else r
-            )
-            for r in substrate.get("compressed_regions", [])
-        ],
+        "structural_regions": regions_out,
         "weak_signals": [
             _strip_internal_ids(
                 w.get("descriptor", w)
@@ -284,7 +299,7 @@ def build_structural_context(
         ],
         "contradictions": [
             _strip_internal_ids(
-                c.get("summary", c)
+                (c.get("description") or c.get("summary") or c)
                 if isinstance(c, dict)
                 else c
             )
@@ -292,7 +307,7 @@ def build_structural_context(
         ],
         "unresolved_tensions": [
             _strip_internal_ids(
-                t.get("summary", t)
+                (t.get("description") or t.get("summary") or t)
                 if isinstance(t, dict)
                 else t
             )
@@ -319,7 +334,9 @@ def resolve_report_context(
         Dict with partition_audit_context, intended_behavioral_scenario,
         researcher_audit_context, investigated_findings, additional_findings.
     """
-    partition_audit_context = build_partition_audit_context(partition_name)
+    partition_audit_context = build_partition_audit_context(
+        partition_name, dataset_config=dataset_config
+    )
     intended_behavioral_scenario = build_intended_behavioral_scenario(
         partition_name, dataset_config=dataset_config
     )
@@ -329,6 +346,9 @@ def resolve_report_context(
     investigated = finding_inventory["investigated_findings"]
     additional = finding_inventory["additional_findings"]
     structural_context = build_structural_context(final_state)
+    verified_metrics_digest = dict(
+        getattr(final_state, "verified_metrics_digest", None) or {}
+    )
 
     return {
         "partition_audit_context": partition_audit_context,
@@ -337,6 +357,7 @@ def resolve_report_context(
         "structural_context": structural_context,
         "investigated_findings": investigated,
         "additional_findings": additional,
+        "verified_metrics_digest": verified_metrics_digest,
     }
 
 

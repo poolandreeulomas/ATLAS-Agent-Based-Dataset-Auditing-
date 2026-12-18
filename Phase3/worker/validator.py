@@ -7,6 +7,7 @@ from typing import Any
 
 from data.dataset_config import DatasetConfig
 from investigation_analysis.substrate_loader import collect_valid_evidence_ids
+from worker.contracts import canonical_action_signature
 from worker.contracts import DEFAULT_MAX_RETRIES, DEFAULT_MAX_WORKER_STEPS, VALID_WORKER_STATUSES
 
 
@@ -287,9 +288,14 @@ def validate_worker_step_decision(
     known_context_refs: set[str],
     allowed_decisions: set[str] | None = None,
     require_reasoning: bool = False,
+    prior_action_signatures: set[tuple[str, str, str]] | None = None,
+    batch_prior_signatures: set[tuple[str, str, str]] | None = None,
+    has_acquired_evidence: bool = True,
+    remaining_novel_actions: int | None = None,
 ) -> dict[str, Any]:
     raw = parsed_step if isinstance(parsed_step, dict) else {}
     errors: list[dict[str, str]] = []
+    warnings: list[dict[str, str]] = []
 
     decision = raw.get("decision")
     admitted_decisions = set(allowed_decisions or {
@@ -297,7 +303,7 @@ def validate_worker_step_decision(
     if decision not in admitted_decisions:
         errors.append(
             _error("decision", f"decision must be one of {sorted(admitted_decisions)}."))
-        return _report(ok=False, errors=errors)
+        return _report(ok=False, errors=errors, warnings=warnings)
 
     if require_reasoning and not _is_non_empty_string(raw.get("reasoning")):
         errors.append(_error(
@@ -307,7 +313,7 @@ def validate_worker_step_decision(
         if set(raw.keys()) != {"decision", "reasoning"}:
             errors.append(_error(
                 "reasoning", "Continue decisions must contain exactly 'decision' and 'reasoning'."))
-        return _report(ok=not errors, errors=errors)
+        return _report(ok=not errors, errors=errors, warnings=warnings)
 
     def _validate_action(action: dict[str, Any], field_prefix: str) -> None:
         unsupported_action_fields = sorted(set(action.keys()) - _ACTION_FIELDS)
@@ -337,7 +343,7 @@ def validate_worker_step_decision(
             errors.append(
                 _error(f"{field_prefix}.context_ref", f"Unknown context_ref '{context_ref}'."))
 
-        if action_class != "duplication_verification" and not _is_non_empty_string(feature_name):
+        if action_class not in {"duplication_verification", "order_structure_verification", "subgroup_stratification_verification"} and not _is_non_empty_string(feature_name):
             errors.append(_error(f"{field_prefix}.feature_name",
                           "feature_name must be a non-empty string for the selected action."))
         if related_feature_name is not None and not _is_non_empty_string(related_feature_name):
@@ -357,26 +363,43 @@ def validate_worker_step_decision(
         if not actions:
             errors.append(
                 _error("actions", "Action decisions must include a non-empty 'actions' list."))
-        seen_action_signatures: set[tuple[str, str, str, str]] = set()
+        seen_action_signatures: set[tuple[str, str, str]] = set()
+        prior_sigs = set(prior_action_signatures or ())
+        batch_sigs = set(batch_prior_signatures or ())
         for index, action in enumerate(actions):
             if not isinstance(action, dict):
                 errors.append(
                     _error(f"actions[{index}]", "Each action must be an object."))
                 continue
             _validate_action(action, f"actions[{index}]")
-            action_signature = (
+            action_signature = canonical_action_signature(
                 str(action.get("action_class") or "").strip(),
-                str(action.get("context_ref") or "").strip(),
-                str(action.get("feature_name") or "").strip(),
-                str(action.get("related_feature_name") or "").strip(),
+                str(action.get("feature_name") or "").strip() or None,
+                str(action.get("related_feature_name") or "").strip() or None,
             )
             if action_signature in seen_action_signatures:
                 errors.append(
                     _error(
                         f"actions[{index}]",
-                        "Duplicate action within the same step; each action in actions[] must target a unique (action_class, context_ref, feature_name, related_feature_name).",
+                        "Duplicate action within the same step; each action in actions[] must target a unique canonical (action_class, feature_name, related_feature_name) regardless of context_ref.",
                     )
                 )
+            elif action_signature in prior_sigs:
+                errors.append(
+                    _error(
+                        f"actions[{index}]",
+                        "Duplicate canonical action already executed (or failed deterministically) in a prior step of this worker; choose an untried action or finish.",
+                    )
+                )
+            elif action_signature in batch_sigs:
+                # BatchEvidenceStore serves exact cached hits at 0ms; warn instead of failing the worker.
+                warnings.append(
+                    _error(
+                        f"actions[{index}]",
+                        "Action already verified in BATCH_PRIOR_FACTS; serving cached result from BatchEvidenceStore.",
+                    )
+                )
+                seen_action_signatures.add(action_signature)
             else:
                 seen_action_signatures.add(action_signature)
 
@@ -388,8 +411,13 @@ def validate_worker_step_decision(
         if set(raw.keys()) not in allowed_key_sets:
             errors.append(_error(
                 "worker_result", "Finish decisions must contain 'decision', optional 'reasoning', and 'worker_result'."))
+        if not has_acquired_evidence and (remaining_novel_actions is None or remaining_novel_actions > 0):
+            errors.append(_error(
+                "decision",
+                "Cannot finish before acquiring verification evidence while untried actions remain.",
+            ))
 
-    return _report(ok=not errors, errors=errors)
+    return _report(ok=not errors, errors=errors, warnings=warnings)
 
 
 def validate_worker_result(

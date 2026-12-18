@@ -143,15 +143,6 @@ python evaluation/scripts/extract_findings.py
 
 ---
 
-## Documentation & Reference
-
-- **[Configuration, Manual Install, Env Vars & Repository Map](docs/configuration.md)** — `ATLAS_*` overrides, repository layout, manual `pip` setup, and `pytest` commands.
-- **[System Architecture Audit](docs/atlas_system_audit.md)** — detailed component contracts, state transitions, and provenance design.
-- **[Evaluation Pipeline](evaluation/README.md)** — corpus inventory and metric definitions.
-- **[License](LICENSE)** — Creative Commons Attribution-NonCommercial-NoDerivatives 4.0 International (`CC BY-NC-ND 4.0`).
-
----
-
 ## Citation
 
 If you use ATLAS in academic work, please cite:
@@ -160,7 +151,7 @@ If you use ATLAS in academic work, please cite:
 @thesis{andreu2025atlas,
   author       = {Andreu, Pol},
   title        = {Auditing NIDS Datasets Using LLM Agents},
-  school       = {Universitat Politècnica de Catalunya (UPC)},
+  school       = {Technische Universität Wien (TU Wien},
   year         = {2025},
   type         = {Bachelor's Thesis}
 }

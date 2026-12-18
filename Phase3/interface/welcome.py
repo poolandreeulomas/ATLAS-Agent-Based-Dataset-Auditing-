@@ -56,8 +56,36 @@ def is_truecolor_supported() -> bool:
     return False
 
 
+DISPLAY_THEMES = ("day", "night")
+_DISPLAY_THEME = (
+    os.environ.get("ATLAS_THEME", "day").strip().lower()
+    if os.environ.get("ATLAS_THEME", "").strip().lower() in {"day", "night"}
+    else "day"
+)
+
+
+def get_display_theme() -> str:
+    """Return active CLI display theme ('day' default or 'night')."""
+    return _DISPLAY_THEME
+
+
+def set_display_theme(theme: str) -> str:
+    """Set the active CLI display theme ('day' or 'night')."""
+    global _DISPLAY_THEME
+    normalized = str(theme).strip().lower()
+    if normalized not in DISPLAY_THEMES:
+        raise ValueError(f"Unsupported display theme: {theme}")
+    _DISPLAY_THEME = normalized
+    return _DISPLAY_THEME
+
+
+def toggle_display_theme() -> str:
+    """Toggle between 'day' and 'night' display themes."""
+    return set_display_theme("night" if _DISPLAY_THEME == "day" else "day")
+
+
 # ANSI Escape Codes for the warm, restrained ochre, amber, and brown palette
-# With graceful 16-color fallbacks when 24-bit truecolor is not indicated
+# Day mode (default) preserves the original palette; Night mode renders body/descriptions in crisp white.
 _TRUECOLOR_PALETTE = {
     "ochre": "\033[38;2;204;119;34m",       # #CC7722 rich earth ochre
     "amber": "\033[38;2;255;191;0m",        # #FFBF00 bright warm amber
@@ -67,6 +95,20 @@ _TRUECOLOR_PALETTE = {
     "light_grey": "\033[38;2;215;215;215m", # #D7D7D7 supporting text
     "muted": "\033[38;2;135;135;135m",      # #878787 secondary text
     "green": "\033[38;2;90;185;110m",       # status green
+    "reset": "\033[0m",
+    "bold": "\033[1m",
+    "dim": "\033[2m",
+}
+
+_TRUECOLOR_NIGHT_PALETTE = {
+    "ochre": "\033[38;2;214;134;48m",       # #D68630 warm ochre
+    "amber": "\033[38;2;255;196;20m",       # #FFC414 bright warm amber
+    "gold": "\033[38;2;250;210;90m",        # #FAD25A summit gold
+    "brown": "\033[38;2;175;120;75m",       # #AF784B warm saddle brown
+    "dark_brown": "\033[38;2;140;95;55m",   # #8C5F37 visible terrain brown
+    "light_grey": "\033[38;2;255;255;255m", # #FFFFFF pure white supporting text
+    "muted": "\033[38;2;245;245;245m",      # #F5F5F5 crisp white descriptions
+    "green": "\033[38;2;105;210;125m",      # status green
     "reset": "\033[0m",
     "bold": "\033[1m",
     "dim": "\033[2m",
@@ -86,13 +128,28 @@ _ANSI16_PALETTE = {
     "dim": "\033[2m",
 }
 
+_ANSI16_NIGHT_PALETTE = {
+    "ochre": "\033[33;1m",
+    "amber": "\033[93;1m",
+    "gold": "\033[93m",
+    "brown": "\033[33m",
+    "dark_brown": "\033[37m",
+    "light_grey": "\033[97m",
+    "muted": "\033[97m",
+    "green": "\033[92m",
+    "reset": "\033[0m",
+    "bold": "\033[1m",
+    "dim": "\033[2m",
+}
+
 
 def _get_palette() -> dict[str, str]:
     if not is_color_supported():
         return {key: "" for key in _TRUECOLOR_PALETTE}
+    is_night = get_display_theme() == "night"
     if is_truecolor_supported():
-        return _TRUECOLOR_PALETTE
-    return _ANSI16_PALETTE
+        return _TRUECOLOR_NIGHT_PALETTE if is_night else _TRUECOLOR_PALETTE
+    return _ANSI16_NIGHT_PALETTE if is_night else _ANSI16_PALETTE
 
 
 def strip_ansi(text: str) -> str:
@@ -197,25 +254,43 @@ def render_welcome_screen(
         )
 
     dataset_label = dataset_name or "Auto-discovered partition"
-    meta_lines = [
-        f"  Version: {version}",
-        f"  Active Dataset: {dataset_label}",
-    ]
-    if use_color:
+    theme_label = "Night (White Text)" if get_display_theme() == "night" else "Day (Default)"
+    ver_line_plain = f"  Version: {version} | Display Mode: {theme_label}"
+    if len(ver_line_plain) <= WIDTH:
         meta_lines = [
-            f"  {style('Version:', 'muted')} {style(version, 'gold')}",
-            f"  {style('Active Dataset:', 'muted')} {style(dataset_label, 'light_grey')}",
+            ver_line_plain,
+            f"  Active Dataset: {dataset_label}",
         ]
+        if use_color:
+            meta_lines = [
+                (
+                    f"  {style('Version:', 'muted')} {style(version, 'gold')} "
+                    f"{style('| Display Mode:', 'muted')} {style(theme_label, 'light_grey')}"
+                ),
+                f"  {style('Active Dataset:', 'muted')} {style(dataset_label, 'light_grey')}",
+            ]
+    else:
+        meta_lines = [
+            f"  Version: {version}",
+            f"  Display Mode: {theme_label}",
+            f"  Active Dataset: {dataset_label}",
+        ]
+        if use_color:
+            meta_lines = [
+                f"  {style('Version:', 'muted')} {style(version, 'gold')}",
+                f"  {style('Display Mode:', 'muted')} {style(theme_label, 'light_grey')}",
+                f"  {style('Active Dataset:', 'muted')} {style(dataset_label, 'light_grey')}",
+            ]
 
     menu_header = "  Welcome Navigation"
     if use_color:
         menu_header = f"  {style('Welcome Navigation', 'amber', bold=True)}"
 
     menu_items = [
-        ("1", "Enter ATLAS", "Launch interactive console and batch runtime."),
-        ("2", "The Concept", "The explorer analogy: dataset auditing as cartography."),
-        ("3", "How to Use ATLAS", "Interactive guide: workflows, components, tools & debugging."),
-        ("4", "Thesis Experiments", "Empirical evaluation: methodology, corpus & results."),
+        ("1", "Use ATLAS", "Analyze datasets, run partitions, and inspect audit reports."),
+        ("2", "Paper", "Experiments, ablations, baselines, configs & repro scripts."),
+        ("3", "More About ATLAS", "Help & guide, concept analogy & component reference."),
+        ("T", f"Display Mode: {theme_label}", "Switch between Day (default) and Night (white text)."),
         ("0", "Exit", "Exit the application."),
     ]
 
@@ -227,26 +302,17 @@ def render_welcome_screen(
         else:
             rendered_menu.append(f"  [{key}] {title}")
             rendered_menu.append(f"      {desc}")
-        rendered_menu.append("")
-
-    if rendered_menu and rendered_menu[-1] == "":
-        rendered_menu.pop()
 
     sections = [
         top_rule,
         logo,
         top_rule,
-        "",
         wrapped_desc,
-        "",
         sub_rule,
         *meta_lines,
         sub_rule,
-        "",
         menu_header,
-        "",
         *rendered_menu,
-        "",
         bot_rule,
     ]
     return "\n".join(sections)
@@ -440,7 +506,7 @@ CONCEPT_CHAPTERS: list[dict[str, Any]] = [
 ]
 
 
-def render_concept_toc() -> str:
+def render_concept_toc(*, return_label: str = "More About ATLAS") -> str:
     """Render the Concept Table of Contents screen."""
     use_color = is_color_supported()
     top_rule = _rule("=", "ochre")
@@ -486,23 +552,23 @@ def render_concept_toc() -> str:
         f"  {nav_title}:",
         "  [A] Read Full Narrative (All Chapters sequentially)",
         "  [1-5] Jump directly to a Chapter",
-        "  [B] Return to Welcome Menu",
+        f"  [B] Back to {return_label}",
+        "  [W] Welcome Screen",
     ]
     if use_color:
         nav_lines = [
             f"  {nav_title}:",
             f"  {style('[A]', 'gold', bold=True)} Read Full Narrative (All Chapters sequentially)",
             f"  {style('[1-5]', 'gold', bold=True)} Jump directly to a Chapter",
-            f"  {style('[B]', 'gold', bold=True)} Return to Welcome Menu",
+            f"  {style('[B]', 'gold', bold=True)} Back to {return_label}",
+            f"  {style('[W]', 'gold', bold=True)} Welcome Screen",
         ]
 
     sections = [
         top_rule,
         *header_lines,
         sub_rule,
-        "",
         "  Chapters:",
-        "",
         *chapter_lines,
         sub_rule,
         *nav_lines,
@@ -511,7 +577,11 @@ def render_concept_toc() -> str:
     return "\n".join(sections)
 
 
-def render_concept_chapter(chapter_idx: int) -> str:
+def render_concept_chapter(
+    chapter_idx: int,
+    *,
+    return_label: str = "More About ATLAS",
+) -> str:
     """Render a single concept chapter (0-indexed)."""
     if not (0 <= chapter_idx < len(CONCEPT_CHAPTERS)):
         chapter_idx = 0
@@ -575,14 +645,27 @@ def render_concept_chapter(chapter_idx: int) -> str:
     if chapter_idx > 0:
         nav_items.append("[P] Previous Chapter")
     nav_items.append("[T] Table of Contents")
-    nav_items.append("[B] Back to Welcome Menu")
+    nav_items.append(f"[B] Back to {return_label}")
+    nav_items.append("[W] Welcome Screen")
 
-    rendered_nav = "  " + "  |  ".join(nav_items)
+    rendered_nav_rows: list[str] = []
+    current_row: list[str] = []
+    for item in nav_items:
+        candidate = "  " + "  |  ".join(current_row + [item])
+        if current_row and len(candidate) > WIDTH:
+            rendered_nav_rows.append("  " + "  |  ".join(current_row))
+            current_row = [item]
+        else:
+            current_row.append(item)
+    if current_row:
+        rendered_nav_rows.append("  " + "  |  ".join(current_row))
+
     if use_color:
-        rendered_nav = "  " + "  |  ".join(
-            re.sub(r"\[([A-Z0-9])\]", lambda m: style(f"[{m.group(1)}]", "gold", bold=True), item)
-            for item in nav_items
-        )
+        rendered_nav_rows = [
+            re.sub(r"\[([A-Z0-9])\]", lambda m: style(f"[{m.group(1)}]", "gold", bold=True), row)
+            for row in rendered_nav_rows
+        ]
+    rendered_nav = "\n".join(rendered_nav_rows)
 
     sections = [
         top_rule,
@@ -622,6 +705,63 @@ def render_all_concept_chapters() -> str:
 # How to Use ATLAS Section
 # Grounded in repository structure, scripts, and verified CLI tools
 # ---------------------------------------------------------------------------
+
+
+def render_more_about_screen() -> str:
+    """Render the More About ATLAS submenu (How to Use, Concept, Reference)."""
+    use_color = is_color_supported()
+    top_rule = _rule("=", "ochre")
+    sub_rule = _subtle_rule("-", "brown")
+    bot_rule = _rule("=", "ochre")
+
+    title = "  MORE ABOUT ATLAS"
+    if use_color:
+        title = f"  {style('MORE ABOUT ATLAS', 'amber', bold=True)}"
+
+    intro = fill(
+        "Learn how ATLAS works, how to run your first partition audit, "
+        "and what each component and analytical tool establishes.",
+        width=WIDTH - 4,
+        initial_indent="  ",
+        subsequent_indent="  ",
+    )
+    if use_color:
+        intro = "\n".join(style(line, "light_grey") for line in intro.splitlines())
+
+    menu_items = [
+        ("1", "Help & How to Use ATLAS", "Quick-start guide, execution modes, debugging & full docs."),
+        ("2", "The Concept", "The 5-chapter explorer analogy: auditing as cartography."),
+        ("3", "Components (11 Active Stages)", "Browse every active pipeline stage from extraction to merge."),
+        ("4", "Analytical Tools (13 Tools)", "Browse all deterministic statistical tools used by workers."),
+        ("B", "Back", "Return to Welcome Screen."),
+        ("Q", "Quit", "Exit the application."),
+    ]
+
+    rendered_menu: list[str] = []
+    for key, label, desc in menu_items:
+        if use_color:
+            rendered_menu.append(f"  {style(f'[{key}]', 'gold', bold=True)} {style(label, 'amber', bold=True)}")
+            rendered_menu.append(f"      {style(desc, 'muted')}")
+        else:
+            rendered_menu.append(f"  [{key}] {label}")
+            rendered_menu.append(f"      {desc}")
+        rendered_menu.append("")
+    if rendered_menu and rendered_menu[-1] == "":
+        rendered_menu.pop()
+
+    return "\n".join([
+        top_rule,
+        title,
+        top_rule,
+        "",
+        intro,
+        "",
+        sub_rule,
+        "",
+        *rendered_menu,
+        "",
+        bot_rule,
+    ])
 
 
 def render_usage_screen() -> str:

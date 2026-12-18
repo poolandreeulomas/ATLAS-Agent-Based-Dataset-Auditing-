@@ -56,7 +56,9 @@ def _format_section_line(line: str) -> str:
         indent = match.group(1)
         bracket_key = match.group(2)
         rest = match.group(3)
-        return f"{indent}{style(bracket_key, 'gold', bold=True)}{style(rest, 'light_grey')}"
+        return f"{indent}{style(bracket_key, 'gold', bold=True)}{style(rest, 'amber', bold=True)}"
+    if line.startswith("    "):
+        return style(line, "muted")
     if line.startswith("- "):
         return f"{style('-', 'muted')} {style(line[2:], 'light_grey')}"
     return style(line, "light_grey")
@@ -104,7 +106,7 @@ def _menu_lines(options: list[tuple[str, str]]) -> list[str]:
     if not is_color_supported():
         return [f"[{key}] {_clean_ui_text(label)}" for key, label in options]
     return [
-        f"{style(f'[{key}]', 'gold', bold=True)} {style(_clean_ui_text(label), 'light_grey')}"
+        f"{style(f'[{key}]', 'gold', bold=True)} {style(_clean_ui_text(label), 'amber', bold=True)}"
         for key, label in options
     ]
 
@@ -216,58 +218,43 @@ def render_main_menu(
     has_cli_run: bool,
 ) -> str:
     lines = [
-        "Interactive Research Console",
-        "Agent-based auditing of NIDS benchmark datasets.",
-        "",
-        *_meta_lines("Home", "Choose an option and press Enter."),
+        *_meta_lines("Use ATLAS", "Choose an option and press Enter."),
         *(_section(
             "Session",
             _kv_lines(
                 [
                     ("model", model_name),
                     ("dataset", dataset_name),
-                    ("max_steps", str(max_steps)),
-                    ("live_trace", "on" if trace_enabled else "off"),
-                    ("eval_window", str(evaluation_window)),
+                    ("limits", f"steps={max_steps}, trace={'on' if trace_enabled else 'off'}, window={evaluation_window}"),
                 ]
             ),
         )),
         *(_section(
             "Main Menu",
             [
-                "[1] Batch Runtime",
-                "    Execute and inspect complete batches, individual rounds,",
-                "    and specific stages of the auditing pipeline.",
-                "",
-                "[2] Single Round / Components",
-                "    Access individual components for isolated execution,",
-                "    inspection, and debugging.",
-                "",
+                "[1] Analyze Dataset (Run & Review)",
+                "    Run a partition or full dataset audit, or inspect",
+                "    saved audit reports.",
+                "[2] Debugging Components (Inspect & Debug)",
+                "    Run or inspect isolated pipeline stages and tools.",
                 "[3] Session Configuration",
-                "    Configure the dataset, models, and execution parameters.",
+                "    Select dataset/partition, LLM models, and parameters.",
                 "",
-                "[4] Thesis Experiments",
-                "    Empirical evaluation: methodology, 15-run corpus,",
-                "    metrics, figures, and research findings.",
-                "",
+                "[H] Help (Quick Guide)",
                 "[B] Welcome Screen",
-                "    Return to the ATLAS welcome and concept screen.",
-                "",
                 "[Q] Quit",
             ],
         )),
     ]
-    return _block("ATLAS -- Research Console (NIDS Agent)", lines)
+    return _block("ATLAS -- Use ATLAS", lines)
 
 
 def render_phase3a_components_menu() -> str:
     lines = [
-        *_meta_lines("Home / ATLAS Components", "Access individual components for isolated execution, inspection, and debugging."),
+        *_meta_lines("Use ATLAS / Debugging Components", "Isolate, execute, and inspect individual stages and tools."),
         *(_section(
             "Analysis & Hypothesis Generation",
             [
-                "Extract domain insights, analyze features, and rank investigation hypotheses.",
-                "",
                 "[1]  Semantic Extraction",
                 "[2]  Investigation Analysis",
                 "[3]  Hypothesis Ranking",
@@ -276,54 +263,59 @@ def render_phase3a_components_menu() -> str:
         *(_section(
             "Planning & Execution",
             [
-                "Decompose hypotheses into investigation plans, route tasks, and execute tools.",
-                "",
                 "[4]  Planner",
                 "[5]  Router",
                 "[6]  Worker",
             ],
         )),
         *(_section(
-            "State & Reasoning",
+            "State, Critique & Reporting",
             [
-                "Synthesize worker findings, maintain canonical state, and critique progress.",
-                "",
                 "[7]  Aggregation",
                 "[8]  State Manager",
                 "[9]  Critic",
+                "[13] Final Partition Report",
             ],
         )),
         *(_section(
-            "Auditing & Reporting",
+            "Cross-Partition & Dataset Infrastructure",
             [
-                "Generate final structured reports from canonical state.",
-                "",
-                "[13] Final Batch Report",
-            ],
-        )),
-        *(_section(
-            "Dataset Infrastructure",
-            [
-                "Extract partition memories, build coverage matrices, and merge dataset reports.",
-                "",
                 "[14] Partition Memory Extractor",
                 "[15] Coverage Builder",
                 "[16] Dataset Merger",
-                "[17] Final Dataset Report",
+                "[17] Full Dataset Runtime",
             ],
         )),
         *(_section(
-            "Other Components",
+            "Tools & Partition Runtime",
             [
-                "Low-level tools execution and direct batch runtime entry point.",
-                "",
                 "[11] Tools",
-                "[12] ATLAS Batch Runtime",
+                "[12] Analyze Dataset (Partition Runtime)",
             ],
         )),
-        *(_section("Navigation", _menu_lines([("B", "Back"), ("Q", "Quit")]))),
+        *(_section("Navigation", _menu_lines([("H", "Help"), ("B", "Back"), ("W", "Welcome Screen"), ("Q", "Quit")]))),
     ]
-    return _block("ATLAS Components", lines)
+    return _block("ATLAS -- Debugging Components", lines)
+
+
+def _format_role_models_kv(
+    default_model_name: str,
+    planning_model_name: str,
+    worker_model_name: str,
+    synthesis_model_name: str,
+) -> list[tuple[str, str]]:
+    if (
+        planning_model_name == default_model_name
+        and worker_model_name == default_model_name
+        and synthesis_model_name == default_model_name
+    ):
+        return [("models", f"{default_model_name} (all roles)")]
+    return [
+        ("default_model", default_model_name),
+        ("planning_model", planning_model_name),
+        ("worker_model", worker_model_name),
+        ("synthesis_model", synthesis_model_name),
+    ]
 
 
 def render_phase3a_runtime_menu(
@@ -336,60 +328,106 @@ def render_phase3a_runtime_menu(
     latest_run_name: str | None,
 ) -> str:
     lines = [
-        *_meta_lines("Home / ATLAS Batch Runtime",
-                     "Execute the auditing pipeline at batch or single-round level. Inspect completed batch runs, debug executions, and evaluate results."),
+        *_meta_lines("Use ATLAS / Analyze Dataset",
+                     "Run partition or dataset audits and inspect saved audit results."),
         *(_section(
             "Session",
             _kv_lines(
                 [
                     ("dataset", dataset_name),
-                    ("default_model", default_model_name),
-                    ("planning_model", planning_model_name),
-                    ("worker_model", worker_model_name),
-                    ("synthesis_model", synthesis_model_name),
+                    *_format_role_models_kv(
+                        default_model_name,
+                        planning_model_name,
+                        worker_model_name,
+                        synthesis_model_name,
+                    ),
                     ("latest_run", latest_run_name or "none"),
                 ]
             ),
         )),
         *(_section(
-            "Execution",
+            "Running",
             [
-                "Run the pipeline at different levels of granularity.",
-                "",
-                "[1] Run Cognitive Chain",
-                "[2] Run Hypothesis Execution",
-                "[3] Run Full Round",
-                "[4] Run Full Batch",
+                "[1] Run Partition",
+                "    Full Partition Audit, Full Round, Cognitive Chain,",
+                "    or Workers only.",
+                "[2] Run Full Dataset",
+                "    Orchestrate audits across all partitions of a dataset.",
             ],
         )),
         *(_section(
-            "Review & History",
+            "Review & History (Read-Only)",
             [
-                "Inspect previously recorded batch executions.",
-                "",
-                "[L] Review Latest ATLAS Batch Run",
-                "[V] View Saved ATLAS Batch Runs",
-            ],
-        )),
-        *(_section(
-            "Debugging & Evaluation",
-            [
-                "Investigate execution behavior and evaluate completed runs.",
-                "",
-                "[D] Debug / Replay ATLAS Batch Run  <planned>",
-                "[E] Evaluate ATLAS Batch Runs  <planned>",
+                "[L] Review Latest Partition Audit",
+                "[V] View Saved Partition Audits",
             ],
         )),
         *(_section(
             "Configuration & Navigation",
             [
                 "[C] Open Session Config",
+                "[H] Help",
                 "[B] Back",
+                "[W] Welcome Screen",
                 "[Q] Quit",
             ],
         )),
     ]
-    return _block("ATLAS Batch Runtime", lines)
+    return _block("ATLAS -- Analyze Dataset", lines)
+
+
+def render_run_partition_menu(
+    *,
+    dataset_name: str,
+    default_model_name: str,
+    planning_model_name: str,
+    worker_model_name: str,
+    synthesis_model_name: str,
+) -> str:
+    lines = [
+        *_meta_lines(
+            "Use ATLAS / Analyze Dataset / Run Partition",
+            "Choose how deeply to run the active partition.",
+        ),
+        *(_section(
+            "Active Target & Models",
+            _kv_lines(
+                [
+                    ("partition", dataset_name),
+                    *_format_role_models_kv(
+                        default_model_name,
+                        planning_model_name,
+                        worker_model_name,
+                        synthesis_model_name,
+                    ),
+                ]
+            ),
+        )),
+        *(_section(
+            "Partition Execution Modes",
+            [
+                "[1] Run Full Partition Audit (Recommended)",
+                "    Multi-round iterative audit + Final Partition Report.",
+                "[2] Run Full Round",
+                "    Single end-to-end investigation round + Round Report.",
+                "[3] Run Only Cognitive Chain",
+                "    Substrate, hypotheses, ranking & plan (no worker tools).",
+                "[4] Run Workers (Execution Only)",
+                "    Execute workers, tools, aggregation, state & critic.",
+            ],
+        )),
+        *(_section(
+            "Navigation",
+            _menu_lines([
+                ("C", "Open Session Config"),
+                ("H", "Help"),
+                ("B", "Back to Analyze Dataset"),
+                ("W", "Welcome Screen"),
+                ("Q", "Quit"),
+            ]),
+        )),
+    ]
+    return _block("ATLAS -- Run Partition", lines)
 
 
 def render_tools_menu(*, dataset_name: str, latest_run_name: str | None, selected_tool_name: str | None) -> str:
@@ -438,7 +476,9 @@ def render_tools_menu(*, dataset_name: str, latest_run_name: str | None, selecte
             _menu_lines(
                 [
                     ("C", "Tools Config  <planned>"),
+                    ("H", "Help"),
                     ("B", "Back"),
+                    ("W", "Welcome Screen"),
                     ("Q", "Quit"),
                 ]
             ),
@@ -492,6 +532,7 @@ def render_semantic_extraction_menu(*, dataset_name: str, model_name: str, lates
             _menu_lines(
                 [
                     ("C", "Semantic Extraction Config  <planned>"),
+                    ("H", "Help"),
                     ("B", "Back"),
                     ("Q", "Quit"),
                 ]
@@ -546,6 +587,7 @@ def render_investigation_analysis_menu(*, dataset_name: str, model_name: str, la
             _menu_lines(
                 [
                     ("C", "Investigation Analysis Config  <planned>"),
+                    ("H", "Help"),
                     ("B", "Back"),
                     ("Q", "Quit"),
                 ]
@@ -600,6 +642,7 @@ def render_hypothesis_ranking_menu(*, dataset_name: str, model_name: str, latest
             _menu_lines(
                 [
                     ("C", "Hypothesis Ranking Config  <planned>"),
+                    ("H", "Help"),
                     ("B", "Back"),
                     ("Q", "Quit"),
                 ]
@@ -654,6 +697,7 @@ def render_planner_menu(*, dataset_name: str, model_name: str, latest_run_name: 
             _menu_lines(
                 [
                     ("C", "Planner Config  <planned>"),
+                    ("H", "Help"),
                     ("B", "Back"),
                     ("Q", "Quit"),
                 ]
@@ -708,6 +752,7 @@ def render_router_menu(*, dataset_name: str, model_name: str, latest_run_name: s
             _menu_lines(
                 [
                     ("C", "Router Config  <planned>"),
+                    ("H", "Help"),
                     ("B", "Back"),
                     ("Q", "Quit"),
                 ]
@@ -762,6 +807,7 @@ def render_worker_menu(*, dataset_name: str, model_name: str, latest_run_name: s
             _menu_lines(
                 [
                     ("C", "Worker Config  <planned>"),
+                    ("H", "Help"),
                     ("B", "Back"),
                     ("Q", "Quit"),
                 ]
@@ -799,7 +845,7 @@ def render_aggregation_menu(*, dataset_name: str, model_name: str, latest_run_na
                 [
                     ("L", "Review Latest Aggregation Run  <available>"),
                     ("V", "View Saved Aggregation Runs  <available>"),
-                    ("H", "Browse Latest ATLAS Hypotheses  <available>"),
+                    ("Y", "Browse Latest Partition Hypotheses  <available>"),
                 ]
             ),
         )),
@@ -817,6 +863,7 @@ def render_aggregation_menu(*, dataset_name: str, model_name: str, latest_run_na
             _menu_lines(
                 [
                     ("C", "Aggregation Config  <planned>"),
+                    ("H", "Help"),
                     ("B", "Back"),
                     ("Q", "Quit"),
                 ]
@@ -854,7 +901,7 @@ def render_state_manager_menu(*, dataset_name: str, model_name: str, latest_run_
                 [
                     ("L", "Review Latest State Manager Run  <available>"),
                     ("V", "View Saved State Manager Runs  <available>"),
-                    ("H", "Browse Latest ATLAS Hypotheses  <available>"),
+                    ("Y", "Browse Latest Partition Hypotheses  <available>"),
                 ]
             ),
         )),
@@ -872,6 +919,7 @@ def render_state_manager_menu(*, dataset_name: str, model_name: str, latest_run_
             _menu_lines(
                 [
                     ("C", "State Manager Config  <planned>"),
+                    ("H", "Help"),
                     ("B", "Back"),
                     ("Q", "Quit"),
                 ]
@@ -909,7 +957,7 @@ def render_critic_menu(*, dataset_name: str, model_name: str, latest_run_name: s
                 [
                     ("L", "Review Latest Critic Run  <available>"),
                     ("V", "View Saved Critic Runs  <available>"),
-                    ("H", "Browse Latest ATLAS Hypotheses  <available>"),
+                    ("Y", "Browse Latest Partition Hypotheses  <available>"),
                 ]
             ),
         )),
@@ -927,6 +975,7 @@ def render_critic_menu(*, dataset_name: str, model_name: str, latest_run_name: s
             _menu_lines(
                 [
                     ("C", "Critic Config  <available>"),
+                    ("H", "Help"),
                     ("B", "Back"),
                     ("Q", "Quit"),
                 ]
@@ -972,6 +1021,7 @@ def render_final_batch_report_menu(*, dataset_name: str, model_name: str, latest
             _menu_lines(
                 [
                     ("C", "Final Batch Report Config  <available>"),
+                    ("H", "Help"),
                     ("B", "Back"),
                     ("Q", "Quit"),
                 ]
@@ -2188,7 +2238,9 @@ def render_session_config(
             "Navigation",
             _menu_lines(
                 [
+                    ("H", "Help"),
                     ("B", "Back"),
+                    ("W", "Welcome Screen"),
                     ("Q", "Quit"),
                 ]
             ),
@@ -2637,6 +2689,7 @@ def render_partition_memory_extractor_menu(
         *(_section(
             "Navigation",
             _menu_lines([
+                ("H", "Help"),
                 ("B", "Back"),
                 ("Q", "Quit"),
             ]),
@@ -2677,6 +2730,7 @@ def render_coverage_builder_menu(
         *(_section(
             "Navigation",
             _menu_lines([
+                ("H", "Help"),
                 ("B", "Back"),
                 ("Q", "Quit"),
             ]),
@@ -2717,6 +2771,7 @@ def render_dataset_merger_menu(
         *(_section(
             "Navigation",
             _menu_lines([
+                ("H", "Help"),
                 ("B", "Back"),
                 ("Q", "Quit"),
             ]),
@@ -2829,7 +2884,7 @@ def render_dataset_runtime_menu(
 ) -> str:
     lines = [
         *_meta_lines(
-            "Home / ATLAS Components / Batch Runtime / Dataset Runtime",
+            "Use ATLAS / Analyze Dataset / Full Dataset",
             "Full dataset orchestration: runs all partitions, coverage builder, and dataset merger.",
         ),
         *(_section(
@@ -2855,12 +2910,14 @@ def render_dataset_runtime_menu(
         *(_section(
             "Navigation",
             _menu_lines([
+                ("H", "Help"),
                 ("B", "Back"),
+                ("W", "Welcome Screen"),
                 ("Q", "Quit"),
             ]),
         )),
     ]
-    return _block("Dataset Runtime", lines)
+    return _block("Full Dataset Runtime", lines)
 
 
 def render_dataset_runtime_run_review(artifacts: dict) -> str:

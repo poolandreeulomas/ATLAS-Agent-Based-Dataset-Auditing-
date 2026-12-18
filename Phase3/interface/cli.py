@@ -82,6 +82,7 @@ from interface.terminal_ui import (
     render_phase3a_runtime_event_review,
     render_phase3a_runtime_event_stream_index,
     render_phase3a_runtime_menu,
+    render_run_partition_menu,
     render_phase3a_runtime_hypothesis_index,
     render_phase3a_runtime_hypothesis_review,
     render_phase3a_runtime_inter_hypothesis_aggregation_review,
@@ -160,33 +161,32 @@ from interface.terminal_ui import (
 )
 from interface.welcome import (
     CONCEPT_CHAPTERS,
+    is_color_supported,
     render_all_concept_chapters,
     render_concept_chapter,
     render_concept_toc,
+    render_more_about_screen,
     render_usage_screen,
     render_welcome_screen,
+    set_display_theme,
+    style,
+    toggle_display_theme,
 )
-from interface.thesis_experiments import (
-    CORPUS_RUNS,
-    FIGURES_CATALOG,
-    SECTIONS,
-    TABLES_CATALOG,
-    open_figure_file,
-    render_figure_detail,
-    render_figures_menu,
-    render_run_detail,
-    render_run_inventory,
-    render_table_detail,
-    render_thesis_experiments_menu,
-    render_thesis_section,
+from interface.paper_reproducibility import (
+    PAPER_SECTIONS,
+    render_paper_menu,
+    render_paper_section,
 )
 from interface.how_to_use import (
     CATEGORIES,
+    CATEGORY_MAP,
+    SECTION_HELP_TOPICS,
     get_category_by_key,
     get_category_item_count,
     render_category_item,
     render_category_menu,
     render_how_to_use_landing,
+    render_section_help,
 )
 from hypothesis_ranking.context_resolver import build_ranking_state_min
 from hypothesis_ranking.runner import run_hypothesis_ranking
@@ -600,15 +600,25 @@ PHASE3A_SYNTHESIS_COMPONENTS = {
     "critic",
 }
 PHASE3A_RUNTIME_MODE_LABELS = {
-    "cognitive_only": "Cognitive Chain",
-    "cognitive_workers": "Hypothesis Execution",
+    "cognitive_only": "Only Cognitive Chain",
+    "cognitive_workers": "Workers (Execution Only)",
     "full_round": "Full Round",
-    "full_batch": "Full Batch",
+    "full_batch": "Full Partition Audit",
 }
 
 
 class NidsAgentCli:
     """Simple keyboard-driven CLI shell for research workflows."""
+
+    _help_stack: list[tuple[str, str, dict[str, Any]]] | None = None
+    _help_origin: tuple[str, str] | None = None
+    _section_help_key: str = "use_atlas"
+    _section_help_show_details: bool = False
+    _how_to_use_category: str = "getting_started"
+    _how_to_use_item_idx: int = 0
+    _how_to_use_show_details: bool = False
+    _concept_chapter_idx: int = 0
+    _paper_section_id: str = "experiments"
 
     def __init__(self, initial_screen: str = "welcome") -> None:
         self.session_config = SessionConfig()
@@ -674,29 +684,25 @@ class NidsAgentCli:
         self._how_to_use_category: str = "getting_started"
         self._how_to_use_item_idx: int = 0
         self._how_to_use_show_details: bool = False
-        self._thesis_exp_section_idx: int = 0
-        self._thesis_exp_figure_idx: int = 0
-        self._thesis_exp_table_idx: int = 0
-        self._thesis_exp_selected_run_id: str = "050"
-        self._thesis_exp_feedback_msg: str | None = None
+        self._help_stack = []
+        self._help_origin = None
+        self._paper_section_id: str = "experiments"
         self._current_screen = initial_screen
         self._screen_handlers: dict[str, ScreenHandler] = {
             "welcome": self._welcome_menu,
+            "more_about": self._more_about_menu,
+            "paper": self._paper_menu,
+            "paper_detail": self._paper_detail_menu,
             "concept": self._concept_menu,
             "concept_chapter": self._concept_chapter_menu,
             "usage": self._usage_menu,
             "usage_category": self._usage_category_menu,
             "usage_topic": self._usage_topic_menu,
-            "thesis_experiments": self._thesis_experiments_menu,
-            "thesis_exp_section": self._thesis_exp_section_menu,
-            "thesis_exp_runs": self._thesis_exp_runs_menu,
-            "thesis_exp_run_detail": self._thesis_exp_run_detail_menu,
-            "thesis_exp_figures": self._thesis_exp_figures_menu,
-            "thesis_exp_figure_detail": self._thesis_exp_figure_detail_menu,
-            "thesis_exp_table_detail": self._thesis_exp_table_detail_menu,
+            "section_help": self._section_help_menu,
             "main": self._main_menu,
             "phase3a": self._phase3a_components_menu,
             "phase3a_runtime": self._phase3a_runtime_menu,
+            "run_partition": self._run_partition_menu,
             "semantic_extraction": self._semantic_extraction_menu,
             "investigation_analysis": self._investigation_analysis_menu,
             "hypothesis_ranking": self._hypothesis_ranking_menu,
@@ -729,8 +735,13 @@ class NidsAgentCli:
                 self._current_screen = next_screen
 
     def _clear_screen(self) -> None:
-        # Clear visible content and reset the cursor so each screen starts at the top.
-        print("\033[2J\033[3J\033[H", end="", flush=True)
+        # Clear console buffer and scrollback cleanly so previous menus disappear.
+        if sys.stdout.isatty():
+            if os.name == "nt":
+                os.system("cls")
+            print("\033[3J\033[2J\033[H", end="", flush=True)
+        else:
+            print("\033[2J\033[3J\033[H", end="", flush=True)
 
     def _render(self, content: str) -> None:
         self._clear_screen()
@@ -740,30 +751,270 @@ class NidsAgentCli:
         print()
         input(prompt)
 
+    def _get_help_stack(self) -> list[tuple[str, str, dict[str, Any]]]:
+        if self._help_stack is None:
+            self._help_stack = []
+        return self._help_stack
+
+    def _clear_help_nav(self) -> None:
+        self._help_stack = []
+        self._help_origin = None
+
+    def _start_help_session(
+        self,
+        *,
+        return_screen: str | None = None,
+        return_label: str | None = None,
+    ) -> None:
+        origin_screen = return_screen or self._current_screen
+        origin_label = return_label or "Previous Menu"
+        self._help_origin = (origin_screen, origin_label)
+        self._help_stack = [(origin_screen, origin_label, {})]
+
+    def _push_help_entry(
+        self,
+        screen: str,
+        label: str,
+        state: dict[str, Any] | None = None,
+    ) -> None:
+        self._get_help_stack().append((screen, label, dict(state or {})))
+
+    def _peek_help_back_label(self, default_label: str) -> str:
+        stack = self._get_help_stack()
+        return stack[-1][1] if stack else default_label
+
+    def _get_help_exit_label(self) -> str | None:
+        if (
+            self._help_origin is not None
+            and len(self._get_help_stack()) > 1
+            and self._help_origin[0] not in {"more_about", "welcome"}
+        ):
+            return self._help_origin[1]
+        return None
+
+    def _pop_help_back(self, default_screen: str) -> str:
+        stack = self._get_help_stack()
+        if not stack:
+            return default_screen
+        screen, _label, state = stack.pop()
+        if "section_key" in state:
+            self._section_help_key = str(state["section_key"])
+            self._section_help_show_details = bool(state.get("section_show_details", False))
+        if "category" in state:
+            self._how_to_use_category = str(state["category"])
+        if "item_idx" in state:
+            self._how_to_use_item_idx = int(state["item_idx"])
+        if "show_details" in state:
+            self._how_to_use_show_details = bool(state["show_details"])
+        if "concept_chapter_idx" in state:
+            self._concept_chapter_idx = int(state["concept_chapter_idx"])
+        if not stack and self._help_origin is not None and screen == self._help_origin[0]:
+            self._help_origin = None
+        return screen
+
+    def _exit_help_to_origin(self, default_screen: str = "more_about") -> str:
+        target = self._help_origin[0] if self._help_origin is not None else default_screen
+        self._clear_help_nav()
+        return target
+
+    def _open_help(
+        self,
+        category_id: str,
+        item_idx: int | None = None,
+        *,
+        return_screen: str | None = None,
+        return_label: str | None = None,
+    ) -> str:
+        """Jump into a specific unified Help topic/category and remember where to return."""
+        self._start_help_session(return_screen=return_screen, return_label=return_label)
+        self._how_to_use_category = category_id
+        self._how_to_use_show_details = False
+        if item_idx is not None:
+            self._how_to_use_item_idx = item_idx
+            return "usage_topic"
+        self._how_to_use_item_idx = 0
+        return "usage_category"
+
+    def _open_section_help(
+        self,
+        help_key: str,
+        *,
+        return_screen: str | None = None,
+        return_label: str | None = None,
+    ) -> str:
+        """Open unified contextual Help (summary + clickable topics + full docs toggle)."""
+        self._start_help_session(return_screen=return_screen, return_label=return_label)
+        self._section_help_key = help_key
+        self._section_help_show_details = False
+        return "section_help"
+
+    def _section_help_menu(self) -> str | None:
+        entry = SECTION_HELP_TOPICS.get(self._section_help_key, SECTION_HELP_TOPICS["use_atlas"])
+        short_title = str(entry.get("short_title") or entry["title"])
+        back_label = self._peek_help_back_label("Help Index")
+        exit_label = self._get_help_exit_label()
+        self._render(
+            render_section_help(
+                self._section_help_key,
+                show_details=self._section_help_show_details,
+                return_label=back_label,
+                exit_label=exit_label,
+            )
+        )
+        subtopics = list(entry.get("subtopics", []))
+        subtopic_map = {str(sub["key"]): sub for sub in subtopics}
+        valid_choices = set(subtopic_map.keys()) | {"D", "B", "H", "M", "W", "Q"}
+        if exit_label:
+            valid_choices.add("X")
+
+        choice = self._read_menu_choice(valid_choices)
+        if choice in subtopic_map:
+            sub = subtopic_map[choice]
+            self._push_help_entry(
+                "section_help",
+                f"{short_title} Help",
+                {"section_key": self._section_help_key, "section_show_details": self._section_help_show_details},
+            )
+            if sub.get("target") == "concept":
+                return "concept"
+            self._how_to_use_category = str(sub["category"])
+            self._how_to_use_show_details = False
+            idx = sub.get("item_idx")
+            if idx is not None:
+                self._how_to_use_item_idx = int(idx)
+                return "usage_topic"
+            self._how_to_use_item_idx = 0
+            return "usage_category"
+        if choice == "D":
+            self._section_help_show_details = not self._section_help_show_details
+            return "section_help"
+        if choice == "B":
+            return self._pop_help_back("usage")
+        if choice == "X" and exit_label:
+            return self._exit_help_to_origin()
+        if choice == "H":
+            self._push_help_entry(
+                "section_help",
+                f"{short_title} Help",
+                {"section_key": self._section_help_key, "section_show_details": self._section_help_show_details},
+            )
+            return "usage"
+        if choice == "M":
+            self._clear_help_nav()
+            return "main"
+        if choice == "W":
+            self._clear_help_nav()
+            return "welcome"
+        if choice == "Q":
+            self._quit()
+            return None
+        return "section_help"
+
     def _welcome_menu(self) -> str | None:
         self._render(
             render_welcome_screen(
                 dataset_name=self._get_selected_dataset_label(),
             )
         )
-        choice = self._read_menu_choice({"1", "2", "3", "4", "0", "Q"})
+        choice = self._read_menu_choice({"1", "2", "3", "T", "0", "Q"})
         if choice in {"0", "Q"}:
             self._quit()
             return None
+        if choice == "T":
+            toggle_display_theme()
+            return "welcome"
         if choice == "1":
             return "main"
         if choice == "2":
-            return "concept"
+            return "paper"
         if choice == "3":
-            return "usage"
-        if choice == "4":
-            return "thesis_experiments"
+            return "more_about"
         return "welcome"
 
-    def _concept_menu(self) -> str:
-        self._render(render_concept_toc())
-        choice = self._read_menu_choice({"1", "2", "3", "4", "5", "A", "B", "0", "Q"})
+    def _more_about_menu(self) -> str | None:
+        self._clear_help_nav()
+        self._render(render_more_about_screen())
+        choice = self._read_menu_choice({"1", "2", "3", "4", "B", "0", "Q"})
+        if choice == "Q":
+            self._quit()
+            return None
         if choice in {"B", "0"}:
+            return "welcome"
+        if choice == "1":
+            self._start_help_session(
+                return_screen="more_about",
+                return_label="More About ATLAS",
+            )
+            return "usage"
+        if choice == "2":
+            self._start_help_session(
+                return_screen="more_about",
+                return_label="More About ATLAS",
+            )
+            return "concept"
+        if choice == "3":
+            return self._open_help(
+                "components",
+                return_screen="more_about",
+                return_label="More About ATLAS",
+            )
+        if choice == "4":
+            return self._open_help(
+                "tools",
+                return_screen="more_about",
+                return_label="More About ATLAS",
+            )
+        return "more_about"
+
+    def _paper_menu(self) -> str | None:
+        self._render(render_paper_menu())
+        valid_choices = {s["key"] for s in PAPER_SECTIONS} | {"H", "U", "B", "0", "Q"}
+        choice = self._read_menu_choice(valid_choices)
+        if choice == "Q":
+            self._quit()
+            return None
+        if choice in {"B", "0"}:
+            return "welcome"
+        if choice == "U":
+            return "main"
+        if choice == "H":
+            return self._open_section_help(
+                "paper_hub",
+                return_screen="paper",
+                return_label="Paper Hub",
+            )
+        for sec in PAPER_SECTIONS:
+            if sec["key"] == choice:
+                self._paper_section_id = sec["id"]
+                return "paper_detail"
+        return "paper"
+
+    def _paper_detail_menu(self) -> str | None:
+        self._render(render_paper_section(self._paper_section_id))
+        choice = self._read_menu_choice({"H", "B", "W", "0", "Q"})
+        if choice == "Q":
+            self._quit()
+            return None
+        if choice == "B":
+            return "paper"
+        if choice in {"W", "0"}:
+            return "welcome"
+        if choice == "H":
+            return self._open_section_help(
+                "paper_hub",
+                return_screen="paper_detail",
+                return_label="Paper Section",
+            )
+        return "paper_detail"
+
+    def _concept_menu(self) -> str:
+        back_label = self._peek_help_back_label("More About ATLAS")
+        self._render(render_concept_toc(return_label=back_label))
+        choice = self._read_menu_choice({"1", "2", "3", "4", "5", "A", "B", "W", "0", "Q"})
+        if choice in {"B", "0"}:
+            return self._pop_help_back("more_about")
+        if choice == "W":
+            self._clear_help_nav()
             return "welcome"
         if choice == "Q":
             self._quit()
@@ -778,8 +1029,9 @@ class NidsAgentCli:
         return "concept"
 
     def _concept_chapter_menu(self) -> str:
-        self._render(render_concept_chapter(self._concept_chapter_idx))
-        valid_choices = {"T", "B", "0", "Q"}
+        back_label = self._peek_help_back_label("More About ATLAS")
+        self._render(render_concept_chapter(self._concept_chapter_idx, return_label=back_label))
+        valid_choices = {"T", "B", "W", "0", "Q"}
         total_chapters = len(CONCEPT_CHAPTERS)
         if self._concept_chapter_idx < total_chapters - 1:
             valid_choices.add("N")
@@ -788,6 +1040,9 @@ class NidsAgentCli:
 
         choice = self._read_menu_choice(valid_choices)
         if choice in {"B", "0"}:
+            return self._pop_help_back("more_about")
+        if choice == "W":
+            self._clear_help_nav()
             return "welcome"
         if choice == "T":
             return "concept"
@@ -803,18 +1058,42 @@ class NidsAgentCli:
         return "concept_chapter"
 
     def _usage_menu(self) -> str | None:
-        self._render(render_how_to_use_landing())
-        valid_choices = {"1", "2", "3", "4", "5", "6", "7", "M", "B", "0", "Q"}
+        back_label = self._peek_help_back_label("More About ATLAS")
+        origin_label = self._help_origin[1] if self._help_origin else None
+        exit_label = self._get_help_exit_label()
+        self._render(
+            render_how_to_use_landing(
+                back_label=back_label,
+                origin_label=origin_label,
+                exit_label=exit_label,
+            )
+        )
+        valid_choices = {"1", "2", "3", "4", "5", "6", "7", "C", "M", "B", "W", "0", "Q"}
+        if exit_label:
+            valid_choices.add("X")
         choice = self._read_menu_choice(valid_choices)
         if choice in {"B", "0"}:
+            return self._pop_help_back("more_about")
+        if choice == "W":
+            self._clear_help_nav()
             return "welcome"
+        if choice == "X" and exit_label:
+            return self._exit_help_to_origin()
+        if choice == "C":
+            self._push_help_entry("usage", "Help Index")
+            return "concept"
         if choice == "M":
+            self._clear_help_nav()
             return "main"
+        if choice == "W":
+            self._clear_help_nav()
+            return "welcome"
         if choice == "Q":
             self._quit()
             return None
         cat = get_category_by_key(choice)
         if cat:
+            self._push_help_entry("usage", "Help Index")
             self._how_to_use_category = cat["id"]
             self._how_to_use_item_idx = 0
             self._how_to_use_show_details = False
@@ -823,20 +1102,42 @@ class NidsAgentCli:
 
     def _usage_category_menu(self) -> str | None:
         cat_id = self._how_to_use_category or "getting_started"
-        self._render(render_category_menu(cat_id))
+        cat_title = CATEGORY_MAP.get(cat_id, {}).get("title", "Help Category")
+        back_label = self._peek_help_back_label("Help Index")
+        exit_label = self._get_help_exit_label()
+        self._render(
+            render_category_menu(
+                cat_id,
+                return_label=back_label,
+                exit_label=exit_label,
+            )
+        )
         total_items = get_category_item_count(cat_id)
-        valid_choices = {str(i) for i in range(1, total_items + 1)} | {"B", "M", "W", "0", "Q"}
+        valid_choices = {str(i) for i in range(1, total_items + 1)} | {"B", "H", "M", "W", "0", "Q"}
+        if exit_label:
+            valid_choices.add("X")
         choice = self._read_menu_choice(valid_choices)
-        if choice in {"W", "0"}:
+        if choice in {"B", "0"}:
+            return self._pop_help_back("usage")
+        if choice == "W":
+            self._clear_help_nav()
             return "welcome"
-        if choice == "B":
+        if choice == "X" and exit_label:
+            return self._exit_help_to_origin()
+        if choice == "H":
+            self._push_help_entry("usage_category", cat_title, {"category": cat_id})
             return "usage"
         if choice == "M":
+            self._clear_help_nav()
             return "main"
+        if choice == "W":
+            self._clear_help_nav()
+            return "welcome"
         if choice == "Q":
             self._quit()
             return None
         if choice.isdigit() and 1 <= int(choice) <= total_items:
+            self._push_help_entry("usage_category", cat_title, {"category": cat_id})
             self._how_to_use_item_idx = int(choice) - 1
             self._how_to_use_show_details = False
             return "usage_topic"
@@ -844,15 +1145,22 @@ class NidsAgentCli:
 
     def _usage_topic_menu(self) -> str | None:
         cat_id = self._how_to_use_category or "getting_started"
+        cat_title = CATEGORY_MAP.get(cat_id, {}).get("title", "Help Category")
         total_items = get_category_item_count(cat_id)
+        back_label = self._peek_help_back_label(cat_title)
+        exit_label = self._get_help_exit_label()
         self._render(
             render_category_item(
                 cat_id,
                 self._how_to_use_item_idx,
                 show_details=self._how_to_use_show_details,
+                return_label=back_label,
+                exit_label=exit_label,
             )
         )
         valid_choices = {"D", "B", "H", "M", "W", "0", "Q"}
+        if exit_label:
+            valid_choices.add("X")
         if self._how_to_use_item_idx < total_items - 1:
             valid_choices.add("N")
         if self._how_to_use_item_idx > 0:
@@ -870,192 +1178,34 @@ class NidsAgentCli:
             self._how_to_use_item_idx -= 1
             self._how_to_use_show_details = False
             return "usage_topic"
-        if choice == "B":
-            return "usage_category"
+        if choice in {"B", "0"}:
+            return self._pop_help_back("usage_category")
+        if choice == "W":
+            self._clear_help_nav()
+            return "welcome"
+        if choice == "X" and exit_label:
+            return self._exit_help_to_origin()
         if choice == "H":
+            self._push_help_entry(
+                "usage_topic",
+                "Previous Topic",
+                {
+                    "category": cat_id,
+                    "item_idx": self._how_to_use_item_idx,
+                    "show_details": self._how_to_use_show_details,
+                },
+            )
             return "usage"
         if choice == "M":
+            self._clear_help_nav()
             return "main"
-        if choice in {"W", "0"}:
+        if choice == "W":
+            self._clear_help_nav()
             return "welcome"
         if choice == "Q":
             self._quit()
             return None
         return "usage_topic"
-
-    def _thesis_experiments_menu(self) -> str | None:
-        self._render(render_thesis_experiments_menu())
-        valid_choices = {"1", "2", "3", "4", "5", "6", "7", "I", "F", "B", "M", "W", "0", "Q"}
-        choice = self._read_menu_choice(valid_choices)
-        if choice in {"0", "Q"}:
-            self._quit()
-            return None
-        if choice in {"B", "W"}:
-            return "welcome"
-        if choice == "M":
-            return "main"
-        if choice == "I":
-            return "thesis_exp_runs"
-        if choice == "F":
-            return "thesis_exp_figures"
-        if choice.isdigit() and 1 <= int(choice) <= len(SECTIONS):
-            self._thesis_exp_section_idx = int(choice) - 1
-            return "thesis_exp_section"
-        return "thesis_experiments"
-
-    def _thesis_exp_section_menu(self) -> str | None:
-        total_sections = len(SECTIONS)
-        sec = SECTIONS[self._thesis_exp_section_idx]
-        self._render(render_thesis_section(sec["id"]))
-        valid_choices = {"T", "I", "F", "B", "M", "W", "0", "Q"}
-        if self._thesis_exp_section_idx < total_sections - 1:
-            valid_choices.add("N")
-        if self._thesis_exp_section_idx > 0:
-            valid_choices.add("P")
-
-        choice = self._read_menu_choice(valid_choices)
-        if choice in {"0", "Q"}:
-            self._quit()
-            return None
-        if choice == "N" and self._thesis_exp_section_idx < total_sections - 1:
-            self._thesis_exp_section_idx += 1
-            return "thesis_exp_section"
-        if choice == "P" and self._thesis_exp_section_idx > 0:
-            self._thesis_exp_section_idx -= 1
-            return "thesis_exp_section"
-        if choice in {"T", "B"}:
-            return "thesis_experiments"
-        if choice == "I":
-            return "thesis_exp_runs"
-        if choice == "F":
-            return "thesis_exp_figures"
-        if choice == "M":
-            return "main"
-        if choice == "W":
-            return "welcome"
-        return "thesis_exp_section"
-
-    def _thesis_exp_runs_menu(self) -> str | None:
-        self._render(render_run_inventory())
-        run_ids = {r["run_id"] for r in CORPUS_RUNS}
-        valid_choices = run_ids | {"T", "B", "M", "W", "0", "Q"}
-        choice = self._read_menu_choice(valid_choices)
-        if choice in {"0", "Q"}:
-            self._quit()
-            return None
-        if choice in {"T", "B"}:
-            return "thesis_experiments"
-        if choice == "M":
-            return "main"
-        if choice == "W":
-            return "welcome"
-        if choice in run_ids:
-            self._thesis_exp_selected_run_id = choice
-            return "thesis_exp_run_detail"
-        return "thesis_exp_runs"
-
-    def _thesis_exp_run_detail_menu(self) -> str | None:
-        self._render(render_run_detail(self._thesis_exp_selected_run_id))
-        valid_choices = {"I", "T", "B", "M", "W", "0", "Q"}
-        choice = self._read_menu_choice(valid_choices)
-        if choice in {"0", "Q"}:
-            self._quit()
-            return None
-        if choice in {"I", "B"}:
-            return "thesis_exp_runs"
-        if choice == "T":
-            return "thesis_experiments"
-        if choice == "M":
-            return "main"
-        if choice == "W":
-            return "welcome"
-        return "thesis_exp_run_detail"
-
-    def _thesis_exp_figures_menu(self) -> str | None:
-        self._render(render_figures_menu())
-        fig_ids = {f["id"].upper() for f in FIGURES_CATALOG}
-        tbl_ids = {t["id"].upper() for t in TABLES_CATALOG}
-        valid_choices = fig_ids | tbl_ids | {"T", "B", "M", "W", "0", "Q"}
-        choice = self._read_menu_choice(valid_choices)
-        if choice in {"0", "Q"}:
-            self._quit()
-            return None
-        if choice in {"T", "B"}:
-            return "thesis_experiments"
-        if choice == "M":
-            return "main"
-        if choice == "W":
-            return "welcome"
-        if choice in fig_ids:
-            for idx, f in enumerate(FIGURES_CATALOG):
-                if f["id"].upper() == choice:
-                    self._thesis_exp_figure_idx = idx
-                    self._thesis_exp_feedback_msg = None
-                    return "thesis_exp_figure_detail"
-        if choice in tbl_ids:
-            for idx, t in enumerate(TABLES_CATALOG):
-                if t["id"].upper() == choice:
-                    self._thesis_exp_table_idx = idx
-                    return "thesis_exp_table_detail"
-        return "thesis_exp_figures"
-
-    def _thesis_exp_figure_detail_menu(self) -> str | None:
-        total_figs = len(FIGURES_CATALOG)
-        fig_entry = FIGURES_CATALOG[self._thesis_exp_figure_idx]
-        self._render(render_figure_detail(fig_entry["id"], feedback_msg=self._thesis_exp_feedback_msg))
-        valid_choices = {"O", "F", "T", "B", "M", "W", "0", "Q"}
-        if self._thesis_exp_figure_idx < total_figs - 1:
-            valid_choices.add("N")
-        if self._thesis_exp_figure_idx > 0:
-            valid_choices.add("P")
-
-        choice = self._read_menu_choice(valid_choices)
-        if choice in {"0", "Q"}:
-            self._quit()
-            return None
-        if choice == "O":
-            ok, msg = open_figure_file(fig_entry["id"])
-            self._thesis_exp_feedback_msg = msg
-            return "thesis_exp_figure_detail"
-        if choice == "N" and self._thesis_exp_figure_idx < total_figs - 1:
-            self._thesis_exp_figure_idx += 1
-            self._thesis_exp_feedback_msg = None
-            return "thesis_exp_figure_detail"
-        if choice == "P" and self._thesis_exp_figure_idx > 0:
-            self._thesis_exp_figure_idx -= 1
-            self._thesis_exp_feedback_msg = None
-            return "thesis_exp_figure_detail"
-        if choice in {"F", "B"}:
-            self._thesis_exp_feedback_msg = None
-            return "thesis_exp_figures"
-        if choice == "T":
-            self._thesis_exp_feedback_msg = None
-            return "thesis_experiments"
-        if choice == "M":
-            self._thesis_exp_feedback_msg = None
-            return "main"
-        if choice == "W":
-            self._thesis_exp_feedback_msg = None
-            return "welcome"
-        return "thesis_exp_figure_detail"
-
-    def _thesis_exp_table_detail_menu(self) -> str | None:
-        tbl_entry = TABLES_CATALOG[self._thesis_exp_table_idx]
-        self._render(render_table_detail(tbl_entry["id"]))
-        valid_choices = {"F", "T", "B", "M", "W", "0", "Q"}
-        choice = self._read_menu_choice(valid_choices)
-        if choice in {"0", "Q"}:
-            self._quit()
-            return None
-        if choice in {"F", "B"}:
-            return "thesis_exp_figures"
-        if choice == "T":
-            return "thesis_experiments"
-        if choice == "M":
-            return "main"
-        if choice == "W":
-            return "welcome"
-        return "thesis_exp_table_detail"
 
     def _main_menu(self) -> str | None:
         self._render(
@@ -1070,35 +1220,43 @@ class NidsAgentCli:
             )
         )
 
-        choice = self._read_menu_choice({"1", "2", "3", "4", "B", "0", "W", "Q"})
+        choice = self._read_menu_choice({"1", "2", "3", "H", "B", "0", "W", "Q"})
+        if choice == "Q":
+            self._quit()
+            return None
+        if choice == "H":
+            return self._open_section_help(
+                "use_atlas",
+                return_screen="main",
+                return_label="Use ATLAS",
+            )
         routes = {
             "1": "phase3a_runtime",
             "2": "phase3a",
             "3": "session",
-            "4": "thesis_experiments",
             "B": "welcome",
             "0": "welcome",
             "W": "welcome",
         }
-        if choice == "Q":
-            self._quit()
-            return None
         return routes[choice]
 
     def _phase3a_components_menu(self) -> str:
         self._render(render_phase3a_components_menu())
         choice = self._read_menu_choice(
-            {"1", "2", "3", "4", "5", "6", "7", "8", "9", "11", "12", "13", "14", "15", "16", "17", "B", "Q"})
-        # For the Phase 3A Batch Runtime flow we prefer a cleaner menu view
-        # without availability noise; re-render without the marker when the
-        # user explicitly requests the batch runtime route. This preserves
-        # the default detailed menu (with availability markers) for other
-        # component flows and keeps backward-compatible behavior for tests.
+            {"1", "2", "3", "4", "5", "6", "7", "8", "9", "11", "12", "13", "14", "15", "16", "17", "H", "B", "W", "Q"})
         if choice == "Q":
             self._quit()
             return "phase3a"
         if choice == "B":
             return "main"
+        if choice == "W":
+            return "welcome"
+        if choice == "H":
+            return self._open_section_help(
+                "debugging_components",
+                return_screen="phase3a",
+                return_label="Debugging Components",
+            )
         if choice == "1":
             return "semantic_extraction"
         if choice == "2":
@@ -1156,36 +1314,63 @@ class NidsAgentCli:
         )
 
         choice = self._read_menu_choice(
-            {"1", "2", "3", "4", "L", "V", "E", "D", "C", "B", "Q"})
+            {"1", "2", "L", "V", "C", "H", "B", "W", "Q"})
         if choice == "Q":
             self._quit()
             return "phase3a_runtime"
         if choice == "B":
             return "main"
+        if choice == "W":
+            return "welcome"
         if choice == "1":
-            return self._run_phase3a_runtime_flow("cognitive_only")
+            return "run_partition"
         if choice == "2":
-            return self._run_phase3a_runtime_flow("cognitive_workers")
-        if choice == "3":
-            return self._run_phase3a_runtime_flow("full_round")
-        if choice == "4":
-            return self._run_phase3a_runtime_flow("full_batch")
+            return "dataset_runtime"
         if choice == "L":
             return self._latest_phase3a_runtime_run_menu()
         if choice == "C":
             return "session"
-        if choice in {"E", "D"}:
-            pending_actions = {
-                "E": "evaluation",
-                "D": "debug / replay",
-            }
-            self._show_component_action_pending(
-                component_name="ATLAS Batch Runtime",
-                action_name=pending_actions[choice],
-                implemented_summary="grouped execution, latest-run review, and saved-run browsing are available",
+        if choice == "H":
+            return self._open_section_help(
+                "analyze_dataset",
+                return_screen="phase3a_runtime",
+                return_label="Analyze Dataset",
             )
-            return "phase3a_runtime"
         return self._view_phase3a_runtime_runs_menu()
+
+    def _run_partition_menu(self) -> str:
+        self._render(
+            render_run_partition_menu(
+                dataset_name=self._get_selected_dataset_label(),
+                default_model_name=self.session_config.model_name,
+                planning_model_name=self._resolve_phase3a_model_name("planner"),
+                worker_model_name=self._resolve_phase3a_model_name("worker"),
+                synthesis_model_name=self._resolve_phase3a_model_name("aggregation"),
+            )
+        )
+        choice = self._read_menu_choice({"1", "2", "3", "4", "C", "H", "B", "W", "Q"})
+        if choice == "Q":
+            self._quit()
+            return "run_partition"
+        if choice == "B":
+            return "phase3a_runtime"
+        if choice == "W":
+            return "welcome"
+        if choice == "C":
+            return "session"
+        if choice == "H":
+            return self._open_section_help(
+                "run_partition",
+                return_screen="run_partition",
+                return_label="Run Partition",
+            )
+        if choice == "1":
+            return self._run_phase3a_runtime_flow("full_batch")
+        if choice == "2":
+            return self._run_phase3a_runtime_flow("full_round")
+        if choice == "3":
+            return self._run_phase3a_runtime_flow("cognitive_only")
+        return self._run_phase3a_runtime_flow("cognitive_workers")
 
     def _semantic_extraction_menu(self) -> str:
         latest_run_name = None
@@ -1205,12 +1390,14 @@ class NidsAgentCli:
         )
 
         choice = self._read_letter_choice(
-            {"R", "L", "V", "E", "D", "C", "B", "Q"})
+            {"R", "L", "V", "E", "D", "C", "H", "B", "Q"})
         if choice == "Q":
             self._quit()
             return "semantic_extraction"
         if choice == "B":
             return "phase3a"
+        if choice == "H":
+            return self._open_help("components", 0, return_screen="semantic_extraction", return_label="Semantic Extraction")
         if choice == "R":
             return self._run_semantic_extraction_flow()
         if choice == "L":
@@ -1243,12 +1430,20 @@ class NidsAgentCli:
             )
         )
         choice = self._read_letter_choice(
-            {"R", "I", "L", "V", "E", "D", "C", "B", "Q"})
+            {"R", "I", "L", "V", "E", "D", "C", "H", "B", "W", "Q"})
         if choice == "Q":
             self._quit()
             return "tools"
         if choice == "B":
             return "phase3a"
+        if choice == "W":
+            return "welcome"
+        if choice == "H":
+            return self._open_section_help(
+                "tools_overview",
+                return_screen="tools",
+                return_label="Tools",
+            )
         if choice == "R":
             return self._run_tool_flow()
         if choice == "I":
@@ -1288,12 +1483,14 @@ class NidsAgentCli:
         )
 
         choice = self._read_letter_choice(
-            {"R", "L", "V", "E", "D", "C", "B", "Q"})
+            {"R", "L", "V", "E", "D", "C", "H", "B", "Q"})
         if choice == "Q":
             self._quit()
             return "investigation_analysis"
         if choice == "B":
             return "phase3a"
+        if choice == "H":
+            return self._open_help("components", 1, return_screen="investigation_analysis", return_label="Investigation Analysis")
         if choice == "R":
             return self._run_investigation_analysis_flow()
         if choice == "L":
@@ -1335,12 +1532,14 @@ class NidsAgentCli:
         )
 
         choice = self._read_letter_choice(
-            {"R", "L", "V", "E", "D", "C", "B", "Q"})
+            {"R", "L", "V", "E", "D", "C", "H", "B", "Q"})
         if choice == "Q":
             self._quit()
             return "hypothesis_ranking"
         if choice == "B":
             return "phase3a"
+        if choice == "H":
+            return self._open_help("components", 2, return_screen="hypothesis_ranking", return_label="Hypothesis Ranking")
         if choice == "R":
             return self._run_hypothesis_ranking_flow()
         if choice == "L":
@@ -1380,12 +1579,14 @@ class NidsAgentCli:
         )
 
         choice = self._read_letter_choice(
-            {"R", "L", "V", "E", "D", "C", "B", "Q"})
+            {"R", "L", "V", "E", "D", "C", "H", "B", "Q"})
         if choice == "Q":
             self._quit()
             return "planner"
         if choice == "B":
             return "phase3a"
+        if choice == "H":
+            return self._open_help("components", 3, return_screen="planner", return_label="Planner")
         if choice == "R":
             return self._run_planner_flow()
         if choice == "L":
@@ -1425,12 +1626,14 @@ class NidsAgentCli:
         )
 
         choice = self._read_letter_choice(
-            {"R", "L", "V", "E", "D", "C", "B", "Q"})
+            {"R", "L", "V", "E", "D", "C", "H", "B", "Q"})
         if choice == "Q":
             self._quit()
             return "router"
         if choice == "B":
             return "phase3a"
+        if choice == "H":
+            return self._open_help("components", 4, return_screen="router", return_label="Router")
         if choice == "R":
             return self._run_router_flow()
         if choice == "L":
@@ -1470,17 +1673,19 @@ class NidsAgentCli:
         )
 
         choice = self._read_letter_choice(
-            {"R", "L", "V", "H", "E", "D", "C", "B", "Q"})
+            {"R", "L", "V", "Y", "E", "D", "C", "H", "B", "Q"})
         if choice == "Q":
             self._quit()
             return "worker"
         if choice == "B":
             return "phase3a"
+        if choice == "H":
+            return self._open_help("components", 5, return_screen="worker", return_label="Worker")
         if choice == "R":
             return self._run_worker_flow()
         if choice == "L":
             return self._latest_worker_run_menu()
-        if choice == "H":
+        if choice == "Y":
             run_context = self._get_latest_phase3a_runtime_run_context()
             if run_context is None:
                 self._show_error(
@@ -1519,17 +1724,19 @@ class NidsAgentCli:
         )
 
         choice = self._read_letter_choice(
-            {"R", "L", "V", "H", "E", "D", "C", "B", "Q"})
+            {"R", "L", "V", "Y", "E", "D", "C", "H", "B", "Q"})
         if choice == "Q":
             self._quit()
             return "aggregation"
         if choice == "B":
             return "phase3a"
+        if choice == "H":
+            return self._open_help("components", 6, return_screen="aggregation", return_label="Aggregation")
         if choice == "R":
             return self._run_aggregation_flow()
         if choice == "L":
             return self._latest_aggregation_run_menu()
-        if choice == "H":
+        if choice == "Y":
             run_context = self._get_latest_phase3a_runtime_run_context()
             if run_context is None:
                 self._show_error(
@@ -1568,16 +1775,26 @@ class NidsAgentCli:
         )
 
         choice = self._read_letter_choice(
-            {"R", "L", "V", "E", "D", "C", "B", "Q"})
+            {"R", "L", "V", "Y", "E", "D", "C", "H", "B", "Q"})
         if choice == "Q":
             self._quit()
             return "state_manager"
         if choice == "B":
             return "phase3a"
+        if choice == "H":
+            return self._open_help("components", 7, return_screen="state_manager", return_label="State Manager")
         if choice == "R":
             return self._run_state_manager_flow()
         if choice == "L":
             return self._latest_state_manager_run_menu()
+        if choice == "Y":
+            run_context = self._get_latest_phase3a_runtime_run_context()
+            if run_context is None:
+                self._show_error(
+                    "No Phase3A batch runtime run artifacts are available.")
+                return "state_manager"
+            self._view_phase3a_runtime_rounds_menu(run_context)
+            return "state_manager"
         if choice in {"E", "D", "C"}:
             pending_actions = {
                 "E": "evaluation",
@@ -1609,16 +1826,26 @@ class NidsAgentCli:
         )
 
         choice = self._read_letter_choice(
-            {"R", "L", "V", "E", "D", "C", "B", "Q"})
+            {"R", "L", "V", "Y", "E", "D", "C", "H", "B", "Q"})
         if choice == "Q":
             self._quit()
             return "critic"
         if choice == "B":
             return "phase3a"
+        if choice == "H":
+            return self._open_help("components", 8, return_screen="critic", return_label="Critic")
         if choice == "R":
             return self._run_critic_flow()
         if choice == "L":
             return self._latest_critic_run_menu()
+        if choice == "Y":
+            run_context = self._get_latest_phase3a_runtime_run_context()
+            if run_context is None:
+                self._show_error(
+                    "No Phase3A batch runtime run artifacts are available.")
+                return "critic"
+            self._view_phase3a_runtime_rounds_menu(run_context)
+            return "critic"
         if choice in {"E", "D"}:
             pending_actions = {
                 "E": "evaluation",
@@ -1654,12 +1881,14 @@ class NidsAgentCli:
         )
 
         choice = self._read_letter_choice(
-            {"R", "L", "V", "C", "B", "Q"})
+            {"R", "L", "V", "C", "H", "B", "Q"})
         if choice == "Q":
             self._quit()
             return "final_batch_report"
         if choice == "B":
             return "phase3a"
+        if choice == "H":
+            return self._open_help("components", 9, return_screen="final_batch_report", return_label="Final Partition Report")
         if choice == "R":
             return self._run_final_batch_report_flow()
         if choice == "L":
@@ -1682,12 +1911,14 @@ class NidsAgentCli:
                 latest_run_name=latest_run_name,
             )
         )
-        choice = self._read_letter_choice({"R", "L", "V", "B", "Q"})
+        choice = self._read_letter_choice({"R", "L", "V", "H", "B", "Q"})
         if choice == "Q":
             self._quit()
             return "partition_memory"
         if choice == "B":
             return "phase3a"
+        if choice == "H":
+            return self._open_help("components", 10, return_screen="partition_memory", return_label="Partition Memory Extractor")
         if choice == "R":
             return self._run_partition_memory_flow()
         if choice == "L":
@@ -1841,12 +2072,14 @@ class NidsAgentCli:
                 latest_run_name=latest_run_name,
             )
         )
-        choice = self._read_letter_choice({"R", "L", "V", "B", "Q"})
+        choice = self._read_letter_choice({"R", "L", "V", "H", "B", "Q"})
         if choice == "Q":
             self._quit()
             return "coverage_builder"
         if choice == "B":
             return "phase3a"
+        if choice == "H":
+            return self._open_help("components", 10, return_screen="coverage_builder", return_label="Coverage Builder")
         if choice == "R":
             return self._run_coverage_builder_flow()
         if choice == "L":
@@ -1988,12 +2221,14 @@ class NidsAgentCli:
                 latest_run_name=latest_run_name,
             )
         )
-        choice = self._read_letter_choice({"R", "L", "V", "B", "Q"})
+        choice = self._read_letter_choice({"R", "L", "V", "H", "B", "Q"})
         if choice == "Q":
             self._quit()
             return "dataset_merger"
         if choice == "B":
             return "phase3a"
+        if choice == "H":
+            return self._open_help("components", 10, return_screen="dataset_merger", return_label="Dataset Merger")
         if choice == "R":
             return self._run_dataset_merger_flow()
         if choice == "L":
@@ -2163,12 +2398,20 @@ class NidsAgentCli:
                 latest_run_id=latest_run_name,
             )
         )
-        choice = self._read_letter_choice({"R", "L", "V", "B", "Q"})
+        choice = self._read_letter_choice({"R", "L", "V", "H", "B", "W", "Q"})
         if choice == "Q":
             self._quit()
             return "dataset_runtime"
         if choice == "B":
             return "phase3a_runtime"
+        if choice == "W":
+            return "welcome"
+        if choice == "H":
+            return self._open_section_help(
+                "full_dataset",
+                return_screen="dataset_runtime",
+                return_label="Full Dataset Runtime",
+            )
         if choice == "R":
             return self._run_full_dataset_flow()
         if choice == "L":
@@ -2787,6 +3030,14 @@ class NidsAgentCli:
         if result == "quit":
             self._quit()
             return "session"
+        if result == "help":
+            return self._open_section_help(
+                "session_config",
+                return_screen="session",
+                return_label="Session Configuration",
+            )
+        if result == "welcome":
+            return "welcome"
         return "main"
 
     def _read_letter_choice(self, valid_choices: set[str]) -> str:
@@ -10144,11 +10395,15 @@ class NidsAgentCli:
             )
 
             choice = self._read_menu_choice(
-                {"1", "2", "3", "4", "5", "6", "7", "8", "9", "B", "Q"})
+                {"1", "2", "3", "4", "5", "6", "7", "8", "9", "H", "B", "W", "Q"})
             if choice == "B":
                 return "back"
+            if choice == "W":
+                return "welcome"
             if choice == "Q":
                 return "quit"
+            if choice == "H":
+                return "help"
             if choice == "1":
                 self._change_model_name()
                 continue
@@ -10929,8 +11184,17 @@ def main(args: list[str] | None = None) -> None:
         action="store_true",
         help="Display ATLAS version and exit.",
     )
+    parser.add_argument(
+        "--theme",
+        choices=("day", "night"),
+        default=None,
+        help="Display theme ('day' default or 'night' with white text for dark terminals).",
+    )
 
     parsed_args, _ = parser.parse_known_args(args)
+
+    if parsed_args.theme:
+        set_display_theme(parsed_args.theme)
 
     if parsed_args.version:
         from interface.welcome import ATLAS_DESCRIPTOR, ATLAS_NAME, ATLAS_VERSION

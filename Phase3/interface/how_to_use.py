@@ -237,7 +237,7 @@ CATEGORIES: list[dict[str, str]] = [
         "key": "2",
         "title": "Ways to Run ATLAS",
         "subtitle": "Execution scopes, comparison & navigation paths",
-        "description": "Explains all execution modes exposed by ATLAS: isolated component runs, single-round pipelines, full batches, dataset tools, and zero-execution inspection.",
+        "description": "Explains all execution modes exposed by ATLAS: isolated component runs, single-round pipelines, full partitions, dataset tools, and zero-execution inspection.",
     },
     {
         "id": "investigation_flow",
@@ -250,15 +250,15 @@ CATEGORIES: list[dict[str, str]] = [
         "id": "components",
         "key": "4",
         "title": "Components: What Each One Does",
-        "subtitle": "Catalogue of all 12 active Phase 3A/3B components",
-        "description": "Detailed multi-level catalogue covering Semantic Extraction, Analysis, Ranking, Planner, Router, Worker, Aggregation, State Manager, Critic, Auditor, and Reports.",
+        "subtitle": "Catalogue of all 11 active Phase 3A/3B components",
+        "description": "Concise guide to Semantic Extraction, Analysis, Ranking, Planner, Router, Worker, Aggregation, State Manager, Critic, Final Report, and Dataset Runtime.",
     },
     {
         "id": "tools",
         "key": "5",
         "title": "Tools: What the Agents Can Actually Use",
-        "subtitle": "Catalogue of all 10 active analytical tools",
-        "description": "Full reference for the tool registry: feature summary, distribution, cardinality, relations, shortcuts, neighborhood consistency, concentration, duplication, Wasserstein, and label correlation.",
+        "subtitle": "Catalogue of all 13 active analytical tools",
+        "description": "Reference for all registered deterministic tools: summary, distribution, cardinality, relations, shortcuts, row-order leakage, conditional & subgroup checks, and duplication.",
     },
     {
         "id": "debugging",
@@ -305,9 +305,9 @@ GETTING_STARTED_TOPICS: list[dict[str, Any]] = [
             "Instead, ATLAS adopts an empirical scientific investigation loop: it surveys dataset metadata, formulates competing investigative hypotheses, plans targeted analyses, collects evidence using specialized statistical tools, and aggregates the results into structured audit reports.",
             "",
             "Where it appears in the interface:",
-            "- Welcome screen -> [1] Enter ATLAS launches the research console.",
-            "- Welcome screen -> [2] The Concept presents the explorer analogy.",
-            "- Welcome screen -> [3] How to Use opens this interactive guide.",
+            "- Welcome screen -> [1] Use ATLAS launches the auditing console.",
+            "- Welcome screen -> [2] Paper opens the reproducibility hub.",
+            "- Welcome screen -> [3] More About ATLAS opens Concept & Guide.",
         ],
         "level3_technical": [
             "Theoretical grounding: Thesis methodology.tex (Section 3.1 'Research Methodology' and Section 3.2 'Framework Overview').",
@@ -346,7 +346,7 @@ GETTING_STARTED_TOPICS: list[dict[str, Any]] = [
             "2. Tool results are strictly validated against typed schema contracts in Phase3/tools/contracts.py.",
             "3. Contradictions between workers or evidence sources are preserved rather than suppressed.",
             "4. A Critic reviews the exploration trajectory to ensure balanced scrutiny.",
-            "5. A Final Batch Auditor checks evidence provenance before report generation.",
+            "5. The Final Batch Report verifies numeric provenance against tool logs.",
         ],
         "level3_technical": [
             "Core principle: Evidence-Based Reasoning (Thesis methodology.tex lines 58-72).",
@@ -379,7 +379,7 @@ GETTING_STARTED_TOPICS: list[dict[str, Any]] = [
             "- Worker executes Tools to produce Objective Evidence blocks.",
             "- Aggregation synthesizes Task Evidence into Hypothesis Findings.",
             "- State Manager updates Canonical State with versioned Revisions.",
-            "- Final Batch Auditor consolidates State into Audit Conclusions.",
+            "- Final Batch Report synthesizes Canonical State into Audit Conclusions.",
         ],
         "level3_technical": [
             "Schema representations:",
@@ -409,11 +409,11 @@ GETTING_STARTED_TOPICS: list[dict[str, Any]] = [
         ],
         "level2_operational": [
             "Where these concepts live in the CLI:",
-            "- Partition selection: CLI main menu -> [3] Session Config -> Select Dataset.",
-            "- Substrate inspection: Components menu -> [1] Semantic Extraction -> [1] Inspect Inputs.",
-            "- Worker traces: Batch runtime review -> [5] Browse Worker Tree -> Step Timeline.",
-            "- Canonical state: Batch runtime review -> [12] Inspect State Evolution.",
-            "- Critic reports: Batch runtime review -> [7] Review Critic Tree.",
+            "- Partition selection: Use ATLAS -> [3] Session Configuration -> Select Partition.",
+            "- Substrate inspection: Debugging Components -> [1] Semantic Extraction -> [1] Inspect Inputs.",
+            "- Worker traces: Analyze Dataset -> [L]/[V] -> [5] Browse Worker Tree -> Step Timeline.",
+            "- Canonical state: Analyze Dataset -> [L]/[V] -> [12] Inspect State Evolution.",
+            "- Critic reports: Analyze Dataset -> [L]/[V] -> [7] Review Critic Tree.",
         ],
         "level3_technical": [
             "Source implementation roots:",
@@ -453,17 +453,18 @@ WAYS_TO_RUN_TOPICS: list[dict[str, Any]] = [
         "level2_operational": [
             "Decision Guide: Which mode should you select?",
             "",
-            "- 'I want to audit a partition thoroughly': Choose [4] Run Full Batch.",
-            "- 'I want to quickly test the pipeline on a partition': Choose [3] Run Full Round.",
-            "- 'I want to test a prompt change on Semantic Extraction': Choose Components -> [1].",
-            "- 'I want to see what hypotheses the LLM generates without running tools': Choose [1] Run Cognitive Chain.",
-            "- 'I want to merge audits from multiple partition CSVs': Choose Components -> [16] Dataset Merger.",
-            "- 'I want to review yesterday's run safely without spending API credits': Choose Batch Runtime -> [L] Review Latest or [V] View Saved Runs.",
+            "- 'I want to audit a partition thoroughly': Analyze Dataset -> [1] Run Partition -> [1] Run Full Partition Audit.",
+            "- 'I want to quickly test the pipeline on a partition': Analyze Dataset -> [1] Run Partition -> [2] Run Full Round.",
+            "- 'I want to test a prompt change on Semantic Extraction': Debugging Components -> [1].",
+            "- 'I want to see what hypotheses the LLM generates without tools': Run Partition -> [3] Run Only Cognitive Chain.",
+            "- 'I want to merge audits from multiple partition CSVs': Debugging Components -> [16] Dataset Merger.",
+            "- 'I want to review a past run safely without API cost': Analyze Dataset -> [L] Review Latest or [V] View Saved.",
         ],
         "level3_technical": [
             "Primary CLI entry points in Phase3/interface/cli.py:",
-            "- Batch Runtime Menu: cli._phase3a_runtime_menu() (lines 862-917).",
-            "- Components Menu: cli._phase3a_components_menu() (lines 814-861).",
+            "- Analyze Dataset Menu: cli._phase3a_runtime_menu().",
+            "- Run Partition Menu: cli._run_partition_menu().",
+            "- Debugging Components Menu: cli._phase3a_components_menu().",
             "- Batch Orchestrator: phase3_runtime.orchestrator.run_phase3a_batch().",
             "- Non-interactive CLI: python -m phase3_runtime.orchestrator --mode full_batch.",
         ],
@@ -481,7 +482,7 @@ WAYS_TO_RUN_TOPICS: list[dict[str, Any]] = [
         ],
         "level2_operational": [
             "Navigation path through ATLAS terminal:",
-            "  Welcome Screen -> [1] Enter ATLAS -> [2] ATLAS Components -> [1..17]",
+            "  Welcome Screen -> [1] Use ATLAS -> [2] Debugging Components -> [1..17]",
             "",
             "Workflow when selected:",
             "1. ATLAS checks for required input sources (e.g. an existing Substrate or Hypothesis set).",
@@ -517,7 +518,7 @@ WAYS_TO_RUN_TOPICS: list[dict[str, Any]] = [
         ],
         "level2_operational": [
             "Navigation path through ATLAS terminal:",
-            "  Welcome Screen -> [1] Enter ATLAS -> [1] ATLAS Batch Runtime -> [3] Run Full Round",
+            "  Use ATLAS -> [1] Analyze Dataset -> [1] Run Partition -> [2] Run Full Round",
             "",
             "Post-run experience:",
             "Upon completion, the Post-Round screen offers:",
@@ -549,9 +550,9 @@ WAYS_TO_RUN_TOPICS: list[dict[str, Any]] = [
         ],
         "level2_operational": [
             "Navigation path through ATLAS terminal:",
-            "  Welcome Screen -> [1] Enter ATLAS -> [1] ATLAS Batch Runtime ->",
-            "    [1] Run Cognitive Chain  (Reasoning only)",
-            "    [2] Run Hypothesis Execution  (Execution only)",
+            "  Use ATLAS -> [1] Analyze Dataset -> [1] Run Partition ->",
+            "    [3] Run Only Cognitive Chain  (Reasoning only)",
+            "    [4] Run Workers  (Execution only)",
             "",
             "What happens:",
             "- Cognitive Chain produces planner_strategies.json and stops.",
@@ -577,7 +578,7 @@ WAYS_TO_RUN_TOPICS: list[dict[str, Any]] = [
         ],
         "level2_operational": [
             "Navigation path through ATLAS terminal:",
-            "  Welcome Screen -> [1] Enter ATLAS -> [1] ATLAS Batch Runtime -> [4] Run Full Batch",
+            "  Use ATLAS -> [1] Analyze Dataset -> [1] Run Partition -> [1] Run Full Partition Audit",
             "",
             "Termination conditions:",
             "- Max rounds reached (configured in Session Config or .env).",
@@ -605,7 +606,7 @@ WAYS_TO_RUN_TOPICS: list[dict[str, Any]] = [
         ],
         "level2_operational": [
             "Navigation path through ATLAS terminal:",
-            "  Welcome Screen -> [1] Enter ATLAS -> [2] ATLAS Components ->",
+            "  Use ATLAS -> [2] Debugging Components ->",
             "    [14] Partition Memory Extractor: Compresses partition reports into memories.",
             "    [15] Coverage Builder: Computes cross-partition feature & finding coverage.",
             "    [16] Dataset Merger: Synthesizes partition memories into a dataset report.",
@@ -638,9 +639,9 @@ WAYS_TO_RUN_TOPICS: list[dict[str, Any]] = [
         ],
         "level2_operational": [
             "Navigation paths for safe browsing:",
-            "- Review latest batch run: Batch Runtime -> [L] Review Latest ATLAS Batch Run.",
-            "- Browse all saved batch runs: Batch Runtime -> [V] View Saved ATLAS Batch Runs.",
-            "- Browse component runs: Components Menu -> Select Component -> [V] View Saved Runs.",
+            "- Review latest partition audit: Analyze Dataset -> [L] Review Latest Partition Audit.",
+            "- Browse all saved partition audits: Analyze Dataset -> [V] View Saved Partition Audits.",
+            "- Browse component runs: Debugging Components -> Select Component -> [V] View Saved Runs.",
             "",
             "In the run browser:",
             "- Use [1..N] to select a saved run by timestamp and batch ID.",
@@ -709,7 +710,7 @@ INVESTIGATION_FLOW_TOPICS: list[dict[str, Any]] = [
             "                                 |",
             "                                 v",
             "  +-------------------------------------------------------------+",
-            "  | 7. AUDIT & REPORT: Final Batch Auditor & Report Generator   |",
+            "  | 7. VERIFY & REPORT: Numeric Verifier & Report Generator      |",
             "  +-------------------------------------------------------------+",
         ],
         "level2_operational": [
@@ -720,7 +721,7 @@ INVESTIGATION_FLOW_TOPICS: list[dict[str, Any]] = [
             "- Stage 4 to 5: Worker Results with Tool Observations are sent to Aggregation.",
             "- Stage 5 to 6: Aggregated Handoff updates Canonical State v(N) -> v(N+1).",
             "- Stage 6 loop: Critic emits advisory feedback for Round N+1.",
-            "- Final Stage: Final Batch Auditor verifies state provenance and generates reports.",
+            "- Final Stage: Numeric verifier validates figures and generates reports.",
         ],
         "level3_technical": [
             "Pipeline coordinator: Phase3/phase3_runtime/orchestrator.py -> execute_round().",
@@ -883,7 +884,7 @@ INVESTIGATION_FLOW_TOPICS: list[dict[str, Any]] = [
     {
         "id": "stage7_reporting",
         "title": "Stage 7: Synthesis & Audit Reporting",
-        "subtitle": "Final Batch Auditor verification and human-readable audit reports",
+        "subtitle": "Numeric provenance verification and human-readable audit reports",
         "level1_orientation": [
             "Why this stage exists: The raw canonical state and batch ledgers are complex JSON files. Human researchers and security practitioners need authoritative, readable audit dossiers explaining the findings, risks, and recommendations.",
             "",
@@ -1652,7 +1653,7 @@ DEBUGGING_TOPICS: list[dict[str, Any]] = [
             "Step-by-step navigation in the terminal UI:",
             "",
             "1. Locate the run:",
-            "   Batch Runtime -> [V] View Saved ATLAS Batch Runs -> Select your run by timestamp.",
+            "   Analyze Dataset -> [V] View Saved Partition Audits -> Select by timestamp.",
             "",
             "2. Inspect the Batch Summary Table:",
             "   Review batch_id, status, round_count, warnings, and error messages.",
@@ -1708,7 +1709,7 @@ DEBUGGING_TOPICS: list[dict[str, Any]] = [
             "Observability Implementation References:",
             "- Review renderer: Phase3/interface/terminal_ui.py -> render_<component>_run_review()",
             "- Review handler: Phase3/interface/cli.py -> _handle_<component>_review_choice()",
-            "- Validation report format: Phase3/validation_repair_engine/engine.py",
+            "- Validation report format: Phase3/<component>/validator.py",
             "- When an artifact is missing from the CLI, open the raw JSON file directly in your code editor from Phase3/logs/phase3a_runtime_runs/<run_name>/ or Phase3/logs/<component>_runs/.",
         ],
     },
@@ -1734,7 +1735,7 @@ DEBUGGING_TOPICS: list[dict[str, Any]] = [
             "3. LLM returned malformed JSON:",
             "   Observe: Validation report indicates JSONDecodeError.",
             "   First inspect: Component Review -> [3] Validation Report and [4] Raw Response.",
-            "   Responsible module: Phase3/validation_repair_engine/engine.py (check if repair failed).",
+            "   Responsible module: Phase3/<component>/parser.py (check JSON parsing).",
             "",
             "4. Schema or contract validator rejected output:",
             "   Observe: validation_ok: False in summary table.",
@@ -1744,7 +1745,7 @@ DEBUGGING_TOPICS: list[dict[str, Any]] = [
             "5. Validation repair changed or dropped a field:",
             "   Observe: Output has fewer keys than raw LLM response.",
             "   First inspect: logs/<component>_runs/<run>/validation_report.json -> repair_attempts.",
-            "   Responsible module: Phase3/validation_repair_engine/engine.py.",
+            "   Responsible module: Phase3/<component>/validator.py (check repair helpers).",
             "",
             "6. Worker selected unexpected action or tool:",
             "   Observe: Tool events show unanticipated analytical function.",
@@ -1792,8 +1793,7 @@ DEBUGGING_TOPICS: list[dict[str, Any]] = [
             "    Responsible module: Phase3/interface/cli.py -> _generic_view_runs_menu().",
         ],
         "level3_technical": [
-            "Source implementation for validation repairs: Phase3/validation_repair_engine/engine.py",
-            "Unit tests for repair behaviors: tests/test_validation_repair_engine.py",
+            "Source implementation for component validation and repair: Phase3/<component>/validator.py",
             "Observability limitation: When an execution error occurs, the full traceback is captured in logs/phase3a_runtime_runs/<run>/runtime_terminal.log, while the CLI displays a truncated one-line error summary.",
         ],
     },
@@ -1860,7 +1860,7 @@ REPORTS_TOPICS: list[dict[str, Any]] = [
             "Primary categories of outputs:",
             "1. Round Reports: 1-round executive audit dossiers.",
             "2. Final Batch Reports: Multi-round consolidated partition audits.",
-            "3. Final Batch Auditor JSON: Technical finding inventories and contracts.",
+            "3. Numeric Ledger Verification: Programmatic checks against raw tool metrics.",
             "4. Canonical State Revisions: Versioned history of investigation state (v1..vN).",
             "5. Worker Traces & Ledgers: Granular ReAct logs and batch index ledgers.",
             "6. Formal Thesis Evaluation: Independent research benchmark scripts.",
@@ -1969,7 +1969,7 @@ REPORTS_TOPICS: list[dict[str, Any]] = [
             "- logs/state_manager_runs/<run>/updated_batch_state.json: State update per round.",
             "",
             "How to inspect in CLI:",
-            "Batch Runtime Review -> Option [12] 'Inspect State Evolution'.",
+            "Analyze Dataset Review -> Option [12] 'Inspect State Evolution'.",
         ],
         "level3_technical": [
             "State implementation: Phase3/state/state_manager.py and Phase3/state_manager/runner.py",
@@ -1991,9 +1991,9 @@ REPORTS_TOPICS: list[dict[str, Any]] = [
         ],
         "level2_operational": [
             "How to inspect in CLI:",
-            "- Event stream: Batch Runtime Review -> Option [9] 'View Structured Runtime Event Stream'.",
-            "- Batch ledger: Batch Runtime Review -> Option [11] 'Inspect Batch Ledger'.",
-            "- Execution log: Batch Runtime Review -> Option [8] 'View Runtime Execution Log'.",
+            "- Event stream: Analyze Dataset Review -> Option [9] 'View Structured Runtime Event Stream'.",
+            "- Batch ledger: Analyze Dataset Review -> Option [11] 'Inspect Batch Ledger'.",
+            "- Execution log: Analyze Dataset Review -> Option [8] 'View Runtime Execution Log'.",
         ],
         "level3_technical": [
             "Event stream format: Chronological JSONL with event_type, timestamp, component, and payload.",
@@ -2002,51 +2002,35 @@ REPORTS_TOPICS: list[dict[str, Any]] = [
     },
     {
         "id": "formal_evaluation_pipeline",
-        "title": "Formal Thesis Evaluation vs Live In-CLI Reports",
-        "subtitle": "Separating live research auditing from benchmark evaluation",
+        "title": "Paper Evaluation vs Live In-CLI Audits",
+        "subtitle": "Separating live partition auditing from reproducible paper runs",
         "level1_orientation": [
-            "It is important to distinguish the live in-CLI auditing features of ATLAS from the separate formal thesis evaluation pipeline.",
+            "It is important to distinguish live in-CLI auditing of a partition from the offline reproducibility and evaluation suite.",
             "",
-            "NEW: Dedicated In-CLI Thesis Experiments Section:",
-            "- You can inspect the entire Bachelor's thesis empirical evaluation directly inside ATLAS by selecting option [4] Thesis Experiments from either the Welcome Screen or the Main Research Console.",
-            "- Presents the complete research narrative: research questions (RQ1-RQ3), experimental design, full 15-run corpus audit, quantitative metrics, 11 canonical finding families, and 16 literature flaw recoveries.",
-            "- Features interactive run inspection and OS image viewer integration ([O] Open Figure File).",
+            "Paper & Reproducibility Hub (Welcome Screen -> [2] Paper):",
+            "- Organizes executed experiments, ablation studies (A1-A3), statistical baselines (Flood et al.), frozen configurations, and reproducibility scripts.",
             "",
             "Live In-CLI Reports (Phase 3A/3B):",
             "- Generated during active user auditing sessions on arbitrary dataset partitions.",
-            "- Produces Round Reports, Final Partition Reports, and Dataset Reports for operational analysts.",
+            "- Produces Round Reports, Final Partition Reports, and Dataset Reports.",
             "",
-            "Formal Thesis Evaluation Pipeline (evaluation/):",
-            "- Offline empirical scripts used to validate the ATLAS framework itself across 15 frozen runs.",
-            "- Compares ATLAS findings against published literature (CIC-IDS2017 & UNSW-NB15 flaw corpus).",
-            "- Computes formal thesis metrics: Tool Diversity Index (H), Feature Revisit Rate, Hypothesis Stability, and Finding Reproducibility.",
+            "Offline Evaluation Pipeline (evaluation/):",
+            "- Independent scripts to validate run corpora, extract metrics, and aggregate benchmark outcomes.",
         ],
         "level2_operational": [
-            "Navigating Thesis Experiments inside the CLI:",
-            "1. Enter option [4] Thesis Experiments from the Welcome Screen or Main Menu.",
-            "2. Choose from 7 comprehensive sections:",
-            "   [1] Research Overview (RQ1-RQ3, agentic scope vs classifiers)",
-            "   [2] Experimental Design (3 rounds, repetitions vs cross-condition)",
-            "   [3] Evaluation Corpus & Run Inventory (15 runs audit, batch status disclosure)",
-            "   [4] Metrics & Scientific Results (Shannon entropy, stability, literature recovery)",
-            "   [5] Figures & Tables (10 figures & 10 tables, launchable in OS viewer)",
-            "   [6] Reproduction & Source Files (scripts, commands, and artifact locations)",
-            "   [7] Limitations & Future Work (replication depth, compute ceilings, roadmap)",
-            "3. Interactive Actions:",
-            "   - Press [I] to inspect individual run forensic records (e.g., 050, 071, 082).",
-            "   - Press [F] to browse figures and press [O] to open PNG/PDF in default OS image viewer.",
+            "Navigating Paper Reproducibility inside the CLI:",
+            "1. Select [2] Paper from the Welcome Screen.",
+            "2. Inspect [1] Executed Experiments, [2] Ablation Studies, [3] Baselines, [4] Frozen Configs, or [5] Reproducibility Scripts.",
             "",
             "Offline Evaluation Scripts (evaluation/scripts/):",
-            "- python evaluation/scripts/validate_corpus.py (audits run artifacts and logs)",
-            "- python evaluation/scripts/extract_metrics.py (computes quantitative metrics)",
-            "- python evaluation/scripts/aggregate_metrics.py (aggregates metrics by partition)",
-            "- python evaluation/scripts/extract_findings.py (extracts canonical findings)",
+            "- python evaluation/scripts/validate_corpus.py",
+            "- python evaluation/scripts/extract_metrics.py",
+            "- python evaluation/scripts/aggregate_metrics.py",
+            "- python evaluation/scripts/extract_findings.py",
         ],
         "level3_technical": [
-            "Audited Corpus Architecture: 15 runs across 10 partitions and 2 benchmarks (CIC-IDS2017 & UNSW-NB15), 45 rounds, 2,701 evidence blocks, 100% provenance completeness.",
-            "Batch Status Root Cause: All 15 runs fully completed all 3 investigation rounds and 10 state transitions. The 6 'failed' runs failed solely during post-batch final_batch_auditor markdown formatting.",
-            "14 vs 15 Runs Discrepancy: validate_corpus.py was written for 14 runs (050-081); run 082 was added as a Friday-PortScan replicate for CV stability in extract_metrics.py v3.",
-            "Primary Sources: Thesis methodology.tex (Section 3.6) and results.tex; figures located in evaluation/outputs/figures_from_plan/.",
+            "Evaluation scripts root: nids-smell-audit/evaluation/scripts/.",
+            "Paper evaluation plan: paper/plan_de_evaluacion.md and paper/SIGMETRICS_ATLAS_Rubrica_y_Guia.md.",
         ],
     },
     {
@@ -2123,46 +2107,392 @@ def get_category_by_key(key: str) -> dict[str, str] | None:
 # ---------------------------------------------------------------------------
 
 
-def render_how_to_use_landing() -> str:
-    """Render the primary How to Use landing menu table of contents."""
-    title = "HOW TO USE ATLAS -- Interactive Learning Guide"
-    path_label = "Home / How to Use ATLAS"
-    hint = "Select a category to explore topics, active components, tools & debugging."
+def _render_content_lines(items: list[str]) -> list[str]:
+    """Render structured text paragraphs, bullets, and key-values within WIDTH."""
+    out: list[str] = []
+    for p in items:
+        if p == "":
+            if out and out[-1] != "":
+                out.append("")
+        elif p.startswith("- "):
+            out.extend(_wrap_bullet(p[2:], "-"))
+        elif ":" in p and not p.startswith(" ") and len(p.split(":", 1)[0]) < 28:
+            k, v = p.split(":", 1)
+            out.extend(_wrap_key_value(k.strip(), v.strip()))
+        else:
+            out.extend(_wrap_body(p))
+    while out and out[-1] == "":
+        out.pop()
+    return out
+
+
+def _extract_concise_lines(paragraphs: list[str], *, max_lines: int = 4) -> list[str]:
+    """Pick the first concise, non-diagram lines for quick scanning."""
+    picked: list[str] = []
+    for p in paragraphs:
+        s = p.strip()
+        if not s:
+            continue
+        if s.startswith("+") or s.startswith("|") or s.startswith("v"):
+            continue
+        if s.startswith("Why this stage exists:") and len(paragraphs) > 2:
+            continue
+        if s.startswith("What it does: "):
+            p = s[len("What it does: "):]
+        picked.append(p)
+        if len(picked) >= max_lines:
+            break
+    if not picked and paragraphs:
+        picked = [p for p in paragraphs if p.strip()][:max_lines]
+    return picked
+
+
+SECTION_HELP_TOPICS: dict[str, dict[str, Any]] = {
+    "use_atlas": {
+        "title": "Use ATLAS (Main Console)",
+        "short_title": "Use ATLAS",
+        "subtitle": "Central workspace to audit datasets, debug stages & configure models",
+        "summary": [
+            "Separates normal dataset auditing from low-level stage debugging:",
+            "- Analyze Dataset: run partition or full-dataset audits and inspect saved reports.",
+            "- Debugging Components: run or inspect one isolated stage or analytical tool.",
+            "- Session Configuration: select the active partition, LLM models, and limits.",
+        ],
+        "subtopics": [
+            {"key": "1", "label": "Execution Scopes Overview", "category": "ways_to_run", "item_idx": 0},
+            {"key": "2", "label": "Pipeline Flowchart (7 Stages)", "category": "investigation_flow", "item_idx": 0},
+            {"key": "3", "label": "Safe Read-Only Run Browsing", "category": "ways_to_run", "item_idx": 6},
+            {"key": "4", "label": "Components Catalogue (11 Stages)", "category": "components", "item_idx": None},
+            {"key": "5", "label": "The Concept (Explorer Analogy)", "target": "concept"},
+        ],
+        "extended_docs": [
+            "Recommended Reviewer Workflow:",
+            "- Open Session Configuration to verify the active CSV partition and LLM model.",
+            "- Open Analyze Dataset -> Run Partition -> Run Full Partition Audit (or Run Full Round for a quick 1-round test).",
+            "- Use Review Latest Partition Audit or View Saved Partition Audits to inspect hypotheses, worker traces, and reports without spending API calls.",
+            "- Use Debugging Components only when you want to test or inspect a single isolated stage (such as Planner, Worker, or Critic) or deterministic tool.",
+        ],
+        "references": [
+            "CLI handler: Phase3/interface/cli.py -> _main_menu()",
+            "Renderer: Phase3/interface/terminal_ui.py -> render_main_menu()",
+            "Saved audit reports: Phase3/logs/final_batch_report_runs/ and logs/round_report_runs/",
+        ],
+    },
+    "analyze_dataset": {
+        "title": "Analyze Dataset",
+        "short_title": "Analyze Dataset",
+        "subtitle": "Execute partition or dataset audits and inspect saved results",
+        "summary": [
+            "Main entry point for auditing NIDS data and reviewing completed audits:",
+            "- Run Partition: audit the active CSV (full audit, 1 round, cognitive, or workers).",
+            "- Run Full Dataset: orchestrate sequential audits across multiple partitions.",
+            "- Review Latest / View Saved: read-only inspection of past runs (zero LLM cost).",
+        ],
+        "subtopics": [
+            {"key": "1", "label": "Full Partition Audit (Multi-Round)", "category": "ways_to_run", "item_idx": 4},
+            {"key": "2", "label": "Single-Round Execution (Full Round)", "category": "ways_to_run", "item_idx": 2},
+            {"key": "3", "label": "Multi-Partition Dataset Runtime", "category": "ways_to_run", "item_idx": 5},
+            {"key": "4", "label": "Safe Run Inspection (Read-Only)", "category": "ways_to_run", "item_idx": 6},
+            {"key": "5", "label": "Final Partition Reports Guide", "category": "reports", "item_idx": 2},
+        ],
+        "extended_docs": [
+            "Choosing between Running and Reviewing:",
+            "- Running executes the pipeline on the currently selected partition in Session Configuration.",
+            "- Reviewing (Review Latest or View Saved) loads persisted ledgers, round snapshots, worker tool events, state evolution, and Markdown reports safely from disk.",
+            "- Inside a saved audit review, you can drill down from Round Manifest -> Hypothesis -> Worker Task -> Step Timeline -> Exact Tool Call.",
+        ],
+        "references": [
+            "CLI handler: Phase3/interface/cli.py -> _phase3a_runtime_menu()",
+            "Orchestrator: Phase3/phase3_runtime/orchestrator.py -> run_phase3a_batch()",
+            "Persisted runs: Phase3/logs/phase3a_runtime_runs/<run>/",
+        ],
+    },
+    "run_partition": {
+        "title": "Run Partition (Execution Modes)",
+        "short_title": "Run Partition",
+        "subtitle": "Choose how deeply to execute the active partition",
+        "summary": [
+            "Select execution depth for the currently active CSV partition:",
+            "- Full Partition Audit: multi-round loop plus Final Report (recommended).",
+            "- Full Round: one end-to-end round plus Round Report (fast sanity check).",
+            "- Only Cognitive Chain: hypotheses, ranking, and plan without tool calls.",
+            "- Workers: Router, ReAct workers, tools, aggregation, state, and Critic.",
+        ],
+        "subtopics": [
+            {"key": "1", "label": "Full Partition Audit Details", "category": "ways_to_run", "item_idx": 4},
+            {"key": "2", "label": "Full Round Execution Details", "category": "ways_to_run", "item_idx": 2},
+            {"key": "3", "label": "Cognitive Chain vs Workers Only", "category": "ways_to_run", "item_idx": 3},
+            {"key": "4", "label": "Single-Round Report Structure", "category": "reports", "item_idx": 1},
+        ],
+        "extended_docs": [
+            "Operational Trade-offs:",
+            "- Full Partition Audit runs iterative rounds where Critic feedback and updated state guide subsequent rounds toward unresolved gaps.",
+            "- Full Round is ideal for testing a new partition quickly before committing a multi-round budget.",
+            "- Only Cognitive Chain lets you inspect proposed hypotheses and plans before any worker or tool calls run.",
+            "- At the start of each run you can optionally disable neighborhood_consistency_analysis if runtime speed is preferred.",
+        ],
+        "references": [
+            "CLI handler: Phase3/interface/cli.py -> _run_partition_menu() & _run_phase3a_runtime_flow()",
+            "Non-interactive equivalent: python -m phase3_runtime.orchestrator --mode <mode>",
+            "Reports output: logs/final_batch_report_runs/ and logs/round_report_runs/",
+        ],
+    },
+    "full_dataset": {
+        "title": "Full Dataset Runtime",
+        "short_title": "Full Dataset",
+        "subtitle": "Cross-partition orchestration and dataset-level report merging",
+        "summary": [
+            "Audits multiple partitions sequentially and merges them into one report:",
+            "- Run Full Dataset: choose one or all CSV partitions in data/.",
+            "- Review Latest / View Saved: inspect past multi-partition dataset runs.",
+        ],
+        "subtopics": [
+            {"key": "1", "label": "Multi-Partition Workflow Overview", "category": "ways_to_run", "item_idx": 5},
+            {"key": "2", "label": "Dataset Infrastructure Components", "category": "components", "item_idx": 10},
+            {"key": "3", "label": "Reporting Ecosystem & Outputs", "category": "reports", "item_idx": 0},
+        ],
+        "extended_docs": [
+            "Pipeline behind Run Full Dataset:",
+            "- Runs partition audits across selected CSV files.",
+            "- Extracts structured partition memories (Partition Memory Extractor).",
+            "- Computes cross-partition feature and flaw coverage (Coverage Builder).",
+            "- Synthesizes the dataset-wide report (Dataset Merger) into final_dataset/.",
+        ],
+        "references": [
+            "Orchestrator: Phase3/dataset_runtime/orchestrator.py -> run_full_dataset()",
+            "CLI equivalent: python -m dataset_runtime.cli --dataset-path data/<dir>/",
+            "Output directory: final_dataset/",
+        ],
+    },
+    "debugging_components": {
+        "title": "Debugging Components",
+        "short_title": "Debugging Components",
+        "subtitle": "Isolate, run, and inspect individual pipeline stages and tools",
+        "summary": [
+            "Test or debug ONE stage in isolation instead of running a full partition:",
+            "- Pipeline agents: run any single stage from Semantic Extraction to Critic.",
+            "- Tools, reports & dataset infra: run tools directly or build merged reports.",
+            "- Inside any stage: run once, review latest, or browse saved prompts & validation.",
+        ],
+        "subtopics": [
+            {"key": "1", "label": "Systematic Execution Inspection", "category": "debugging", "item_idx": 0},
+            {"key": "2", "label": "12-Stage Diagnostics & Limits", "category": "debugging", "item_idx": 1},
+            {"key": "3", "label": "Troubleshooting (14 Failure Guides)", "category": "debugging", "item_idx": 2},
+            {"key": "4", "label": "Components Catalogue (Pick Any Stage)", "category": "components", "item_idx": None},
+            {"key": "5", "label": "Analytical Tools (13 Tools)", "category": "tools", "item_idx": None},
+        ],
+        "extended_docs": [
+            "Inside any component menu you get consistent actions:",
+            "- Run: execute that single component using saved upstream artifacts or selected inputs.",
+            "- Review Latest / View Saved: inspect Inputs, Parsed Output, Validation Report, exact Prompt & Raw LLM Response, and Technical Paths.",
+            "Recommended debugging flow when an audit behaves unexpectedly:",
+            "  Batch Summary -> Round Manifest -> Hypothesis -> Worker Step Timeline -> Tool Event.",
+        ],
+        "references": [
+            "CLI handler: Phase3/interface/cli.py -> _phase3a_components_menu()",
+            "Component logs: Phase3/logs/<component>_runs/",
+            "Validation reports: logs/<component>_runs/<run>/validation_report.json",
+        ],
+    },
+    "tools_overview": {
+        "title": "Deterministic Analytical Tools",
+        "short_title": "Analytical Tools",
+        "subtitle": "13 verified statistical tools executed directly on raw CSV data",
+        "summary": [
+            "Agents invoke deterministic Python tools here (no LLM calls):",
+            "- Run Tool: execute one statistical check directly on the active partition.",
+            "- Inspect Tool Inventory: view capabilities, scopes, and parameters.",
+            "- Review Latest / View Saved: inspect past tool inputs, raw JSON, and validation.",
+        ],
+        "subtopics": [
+            {"key": "1", "label": "Browse All 13 Registered Tools", "category": "tools", "item_idx": None},
+            {"key": "2", "label": "Feature Summary Tool", "category": "tools", "item_idx": 0},
+            {"key": "3", "label": "Shortcut Analysis Tool", "category": "tools", "item_idx": 4},
+            {"key": "4", "label": "Conditional & Subgroup Tools", "category": "tools", "item_idx": 5},
+            {"key": "5", "label": "Duplication Analysis Tool", "category": "tools", "item_idx": 10},
+        ],
+        "extended_docs": [
+            "Registered Tools (13 total):",
+            "- Univariate/Structure: feature_summary, cardinality_analysis, distribution_analysis, wasserstein.",
+            "- Leakage & Shortcuts: shortcut_analysis, duplication_analysis, row_order_leakage_analysis, neighborhood_consistency_analysis.",
+            "- Multivariate/Conditional: feature_relation, correlation, dependency_concentration_analysis, conditional_feature_analysis, subgroup_stratified_analysis.",
+        ],
+        "references": [
+            "Tool registry: Phase3/tools/registry.py",
+            "Tool contracts: Phase3/tools/contracts.py",
+            "Execution logs: Phase3/logs/tool_runs/",
+        ],
+    },
+    "session_config": {
+        "title": "Session Configuration",
+        "short_title": "Session Config",
+        "subtitle": "Select active partition, assign LLM models & tune runtime options",
+        "summary": [
+            "Configures the active session (settings persist until exit):",
+            "- Models: set the default LLM or override Planning, Worker, Synth, and Critic.",
+            "- Select Partition: pick an existing dataset CSV or register a custom CSV.",
+            "- Runtime Options: toggle live trace, max worker steps, and evaluation window.",
+        ],
+        "subtopics": [
+            {"key": "1", "label": "Core Concepts & Architecture Model", "category": "getting_started", "item_idx": 3},
+            {"key": "2", "label": "Execution Scopes Overview", "category": "ways_to_run", "item_idx": 0},
+            {"key": "3", "label": "Auditing Objectives & Boundaries", "category": "getting_started", "item_idx": 1},
+        ],
+        "extended_docs": [
+            "Tips for Reviewers:",
+            "- Custom CSV datasets run through inspect_custom_dataset_preflight() so you can pick the label column, benign value, and ignored ID columns before auditing.",
+            "- Assigning a lighter model to orchestration/synthesis and a stronger model to workers (or vice versa) lets you test asymmetric cost-quality setups.",
+        ],
+        "references": [
+            "Session state: Phase3/interface/cli.py -> SessionConfig & _edit_session_config_flow()",
+            "Dataset preflight: Phase3/data/validation.py -> inspect_custom_dataset_preflight()",
+            "Dataset configs: Phase3/data/dataset_config.py",
+        ],
+    },
+    "paper_hub": {
+        "title": "Paper & Reproducibility Hub",
+        "short_title": "Paper Hub",
+        "subtitle": "Reviewer portal for experiments, ablations, baselines & scripts",
+        "summary": [
+            "Central menu for reviewers to inspect reproducibility artifacts:",
+            "- Executed Experiments, Ablation Studies, and Statistical Baselines.",
+            "- Frozen Configs & Manifests and exact Reproducibility Scripts.",
+        ],
+        "subtopics": [
+            {"key": "1", "label": "Paper Evaluation vs Live Audits", "category": "reports", "item_idx": 5},
+            {"key": "2", "label": "Reporting Ecosystem & Artifacts", "category": "reports", "item_idx": 0},
+            {"key": "3", "label": "Canonical State History", "category": "reports", "item_idx": 3},
+            {"key": "4", "label": "Worker Traces & Batch Ledgers", "category": "reports", "item_idx": 4},
+        ],
+        "extended_docs": [
+            "Important Scope Note:",
+            "- This hub tracks the frozen paper evaluation campaign separately from ad-hoc runs created in Use ATLAS.",
+            "- Until the frozen campaign runs are committed, each section transparently displays its pending status and expected artifact paths rather than mixing older thesis numbers.",
+        ],
+        "references": [
+            "Evaluation plan: paper/plan_de_evaluacion.md",
+            "SIGMETRICS rubric: paper/SIGMETRICS_ATLAS_Rubrica_y_Guia.md",
+            "Evaluation scripts: nids-smell-audit/evaluation/scripts/",
+        ],
+    },
+}
+
+
+def render_section_help(
+    help_key: str,
+    *,
+    show_details: bool = False,
+    return_label: str | None = None,
+    exit_label: str | None = None,
+) -> str:
+    """Render unified contextual Help with summary, clickable topics, and full docs toggle."""
+    entry = SECTION_HELP_TOPICS.get(help_key, SECTION_HELP_TOPICS["use_atlas"])
+    title_str = str(entry["title"])
+    subtitle_str = str(entry["subtitle"])
+    path_label = f"Help / {title_str}"
+    hint = "Pick a topic, [D] for full docs, [H] for Help Index, or [B] back."
 
     lines: list[str] = [
         *_meta_lines(path_label, hint),
-        *_section_header("Welcome to the ATLAS Interactive Guide"),
-        *_wrap_body(
-            "This guide is an interactive field guide inside the ATLAS terminal interface. "
-            "It explains how ATLAS operates, what analytical capabilities it provides, how "
-            "evidence moves between components, and how to systematically investigate the "
-            "system when something goes wrong."
-        ),
+        *_section_header(subtitle_str),
         "",
+        *_section_header("Summary"),
+        *_render_content_lines(entry.get("summary", [])),
+        "",
+        _subtle_rule("-", "brown"),
+        "",
+    ]
+
+    subtopics = list(entry.get("subtopics", []))
+    if subtopics:
+        lines.extend(_section_header("Topics in This Section"))
+        for sub in subtopics:
+            lines.extend(_menu_line(str(sub["key"]), str(sub["label"])))
+        lines.append("")
+        lines.append(_subtle_rule("-", "brown"))
+        lines.append("")
+
+    if show_details:
+        lines.extend(_section_header("Full Documentation"))
+        lines.extend(_render_content_lines(entry.get("extended_docs", [])))
+        lines.append("")
+        lines.append(_subtle_rule("-", "brown"))
+        lines.append("")
+        lines.extend(_section_header("References & Paths"))
+        lines.extend(_render_content_lines(entry.get("references", [])))
+        lines.append("")
+        lines.append(_subtle_rule("-", "brown"))
+        lines.append("")
+
+    lines.extend(_section_header("Navigation"))
+
+    details_label = (
+        "Hide Full Documentation"
+        if show_details
+        else "Show Full Documentation (Guide & Paths)"
+    )
+    lines.extend(_menu_line("D", details_label))
+    lines.extend(_menu_line("H", "All Help Categories (Index)"))
+
+    back_text = f"Back to {return_label}" if return_label else "Back to Help Index"
+    lines.extend(_menu_line("B", back_text))
+    if exit_label:
+        lines.extend(_menu_line("X", f"Return to {exit_label}"))
+    lines.extend([
+        *_menu_line("M", "Use ATLAS (Main Console)"),
+        *_menu_line("W", "Welcome Screen"),
+        *_menu_line("Q", "Quit ATLAS"),
+    ])
+
+    return _block(f"ATLAS HELP -- {title_str}", lines)
+
+
+def render_how_to_use_landing(
+    *,
+    back_label: str = "More About ATLAS",
+    origin_label: str | None = None,
+    exit_label: str | None = None,
+) -> str:
+    """Render the unified Help & How to Use ATLAS index screen."""
+    title = "ATLAS HELP -- How to Use"
+    if origin_label and origin_label not in {"More About ATLAS", "Welcome Screen"}:
+        path_label = f"Help / Index (from {origin_label})"
+    else:
+        path_label = "Help / Index"
+    hint = "Pick a category [1..7], [C] for The Concept, or [B] to return."
+
+    lines: list[str] = [
+        *_meta_lines(path_label, hint),
         *_wrap_body(
-            "The guide uses progressive disclosure: start with plain-language orientation, "
-            "drill into operational understanding, and reveal technical source references on demand."
+            "Every topic opens with a concise summary. Inside any topic you can "
+            "expand full documentation and source-code references on demand."
         ),
         "",
         _subtle_rule("-", "brown"),
         "",
-        *_section_header("Explore Categories"),
+        *_section_header("Guide Categories"),
     ]
 
     for cat in CATEGORIES:
-        key = cat["key"]
-        cat_title = cat["title"]
-        desc = f"{cat['subtitle']} -- {cat['description']}"
-        lines.extend(_menu_line(key, cat_title, desc))
+        lines.extend(_menu_line(cat["key"], cat["title"], cat["subtitle"]))
         lines.append("")
 
     lines.extend([
         _subtle_rule("-", "brown"),
         "",
+        *_section_header("Related"),
+        *_menu_line("C", "The Concept", "5-chapter explorer analogy & architecture mapping."),
+        "",
+        _subtle_rule("-", "brown"),
+        "",
         *_section_header("Navigation"),
-        *_menu_line("1..7", "Open Category Topics"),
-        *_menu_line("M", "Enter Main Research Console"),
-        *_menu_line("B", "Return to Welcome Menu"),
+        *_menu_line("B", f"Back to {back_label}"),
+    ])
+    if exit_label:
+        lines.extend(_menu_line("X", f"Return to {exit_label}"))
+    lines.extend([
+        *_menu_line("M", "Use ATLAS (Main Console)"),
+        *_menu_line("W", "Welcome Screen"),
         *_menu_line("Q", "Quit ATLAS"),
     ])
 
@@ -2174,15 +2504,20 @@ def render_how_to_use_landing() -> str:
 # ---------------------------------------------------------------------------
 
 
-def render_category_menu(category_id: str) -> str:
+def render_category_menu(
+    category_id: str,
+    *,
+    return_label: str | None = None,
+    exit_label: str | None = None,
+) -> str:
     """Render the browsable catalogue / topic list of a category."""
     cat = CATEGORY_MAP.get(category_id)
     if not cat:
         return _block("Category Not Found", ["Unknown category ID."])
 
     cat_title = cat["title"]
-    path_label = f"How to Use ATLAS / {cat_title}"
-    hint = "Select a topic by number to inspect its details, or [B] to return to TOC."
+    path_label = f"Help / {cat_title}"
+    hint = "Select a topic by number, [H] for Help Index, or [B] to return."
 
     items = get_category_items(category_id)
     is_components = category_id == "components"
@@ -2199,27 +2534,17 @@ def render_category_menu(category_id: str) -> str:
 
     if is_components:
         lines.extend(_section_header("Active Phase 3A/3B Components"))
-        lines.extend(_wrap_body(
-            "Select any component to inspect its plain-language purpose, inputs/outputs, "
-            "prompt and validation design, and implementation source references."
-        ))
-        lines.append("")
     elif is_tools:
         lines.extend(_section_header("Registered Analytical Tools"))
-        lines.extend(_wrap_body(
-            "Select any registered tool to inspect the question it answers, input requirements, "
-            "output statistics, interpretation limits, and capability records."
-        ))
-        lines.append("")
     else:
-        lines.extend(_section_header("Available Topics"))
+        lines.extend(_section_header("Topics"))
 
     for idx, item in enumerate(items, 1):
         if is_components:
             name = str(item.get("name", "Component"))
             role = str(item.get("role", ""))
             subsystem = str(item.get("subsystem", ""))
-            desc = f"[{subsystem}] {role}"
+            desc = f"{subsystem} -- {role}" if subsystem else role
             lines.extend(_menu_line(str(idx), name, desc))
         elif is_tools:
             name = str(item.get("display_name", "Tool"))
@@ -2233,27 +2558,43 @@ def render_category_menu(category_id: str) -> str:
             lines.extend(_menu_line(str(idx), item_title, subtitle))
         lines.append("")
 
+    back_text = f"Back to {return_label}" if return_label else "Back to Help Index"
+    nav_lines = [
+        *_menu_line("B", back_text),
+    ]
+    if exit_label:
+        nav_lines.extend(_menu_line("X", f"Return to {exit_label}"))
+    nav_lines.extend([
+        *_menu_line("H", "All Help Categories (Index)"),
+        *_menu_line("M", "Use ATLAS (Main Console)"),
+        *_menu_line("W", "Welcome Screen"),
+        *_menu_line("Q", "Quit ATLAS"),
+    ])
+
     lines.extend([
         _subtle_rule("-", "brown"),
         "",
         *_section_header("Navigation"),
-        *_menu_line(f"1..{len(items)}", "Select Item to View"),
-        *_menu_line("B", "Back to How to Use Categories"),
-        *_menu_line("M", "Enter Main Research Console"),
-        *_menu_line("W", "Return to Main Welcome Menu"),
-        *_menu_line("Q", "Quit ATLAS"),
+        *nav_lines,
     ])
 
-    return _block(f"ATLAS: {cat_title}", lines)
+    return _block(f"ATLAS HELP -- {cat_title}", lines)
 
 
 # ---------------------------------------------------------------------------
-# Rendering: Detail Screen (Topic / Component / Tool)
+# Rendering: Detail Screen (Quick Summary first, Full Docs on [D])
 # ---------------------------------------------------------------------------
 
 
-def render_category_item(category_id: str, item_idx: int, show_details: bool = False) -> str:
-    """Render the progressive disclosure detail screen for an item."""
+def render_category_item(
+    category_id: str,
+    item_idx: int,
+    show_details: bool = False,
+    *,
+    return_label: str | None = None,
+    exit_label: str | None = None,
+) -> str:
+    """Render concise Quick Summary + Quick Usage first, full docs on [D]."""
     cat = CATEGORY_MAP.get(category_id)
     if not cat:
         return _block("Category Not Found", ["Unknown category ID."])
@@ -2276,78 +2617,56 @@ def render_category_item(category_id: str, item_idx: int, show_details: bool = F
         title_str = str(item.get("title", "Topic"))
         subtitle_str = str(item.get("subtitle", ""))
 
-    path_label = f"How to Use / {cat['title']} / [{item_idx + 1}] {title_str}"
-    hint = "Press [D] to toggle Level 3 Implementation References. Use [N]/[P] to navigate."
+    path_label = f"Help / {cat['title']} / {title_str}"
+    hint = "Quick view shown. Press [D] for full docs & references."
 
     lines: list[str] = [
         *_meta_lines(path_label, hint),
         *_section_header(subtitle_str),
         "",
-        *_section_header("Level 1 -- Orientation"),
     ]
 
-    # Level 1 lines
-    for p in item.get("level1_orientation", []):
-        if p == "":
-            lines.append("")
-        elif p.startswith("- "):
-            lines.extend(_wrap_bullet(p[2:], "-"))
-        elif ":" in p and not p.startswith(" ") and len(p.split(":", 1)[0]) < 28:
-            k, v = p.split(":", 1)
-            lines.extend(_wrap_key_value(k.strip(), v.strip()))
-        else:
-            lines.extend(_wrap_body(p))
-    lines.append("")
-
-    # Level 2 lines
-    lines.append(_subtle_rule("-", "brown"))
-    lines.append("")
-    lines.extend(_section_header("Level 2 -- Operational Understanding"))
-    for p in item.get("level2_operational", []):
-        if p == "":
-            lines.append("")
-        elif p.startswith("- "):
-            lines.extend(_wrap_bullet(p[2:], "-"))
-        elif ":" in p and not p.startswith(" ") and len(p.split(":", 1)[0]) < 28:
-            k, v = p.split(":", 1)
-            lines.extend(_wrap_key_value(k.strip(), v.strip()))
-        else:
-            lines.extend(_wrap_body(p))
-    lines.append("")
-
-    # Level 3 lines (Technical / Implementation references)
-    lines.append(_subtle_rule("-", "brown"))
-    lines.append("")
-    if show_details:
-        lines.extend(_section_header("Level 3 -- Implementation & Debugging References"))
-        for p in item.get("level3_technical", []):
-            if p == "":
-                lines.append("")
-            elif p.startswith("- "):
-                lines.extend(_wrap_bullet(p[2:], "-"))
-            elif ":" in p and not p.startswith(" ") and len(p.split(":", 1)[0]) < 28:
-                k, v = p.split(":", 1)
-                lines.extend(_wrap_key_value(k.strip(), v.strip()))
-            else:
-                lines.extend(_wrap_body(p))
+    if not show_details:
+        summary_src = item.get("quick_summary") or _extract_concise_lines(
+            item.get("level1_orientation", []), max_lines=3
+        )
+        usage_src = item.get("quick_usage") or _extract_concise_lines(
+            item.get("level2_operational", []), max_lines=5
+        )
+        lines.extend(_section_header("Quick Summary"))
+        lines.extend(_render_content_lines(summary_src))
+        lines.append("")
+        lines.append(_subtle_rule("-", "brown"))
+        lines.append("")
+        lines.extend(_section_header("Quick Usage"))
+        lines.extend(_render_content_lines(usage_src))
         lines.append("")
     else:
-        details_badge = "[D] Show Technical & Implementation References"
-        if is_color_supported():
-            details_badge = f"  {style(details_badge, 'amber', bold=True)}"
-        else:
-            details_badge = f"  {details_badge}"
-        lines.append(details_badge)
-        lines.extend(_wrap_body("(Reveals exact source paths, symbols, tests, schemas & persisted logs)"))
+        lines.extend(_section_header("Full Documentation -- Orientation"))
+        lines.extend(_render_content_lines(item.get("level1_orientation", [])))
+        lines.append("")
+        lines.append(_subtle_rule("-", "brown"))
+        lines.append("")
+        lines.extend(_section_header("Full Documentation -- Operational Guide"))
+        lines.extend(_render_content_lines(item.get("level2_operational", [])))
+        lines.append("")
+        lines.append(_subtle_rule("-", "brown"))
+        lines.append("")
+        lines.extend(_section_header("Technical & Implementation References"))
+        lines.extend(_render_content_lines(item.get("level3_technical", [])))
         lines.append("")
 
     # Navigation options footer
     lines.append(_subtle_rule("-", "brown"))
     lines.append("")
-    lines.extend(_section_header("Navigation Controls"))
+    lines.extend(_section_header("Navigation"))
 
-    details_label = "Hide Technical Details" if show_details else "Show Technical Details"
-    lines.extend(_menu_line("D", f"{details_label} (Toggle Level 3)"))
+    details_label = (
+        "Hide Full Documentation"
+        if show_details
+        else "Show Full Documentation & References"
+    )
+    lines.extend(_menu_line("D", details_label))
 
     if item_idx < len(items) - 1:
         next_title = get_category_item_title(category_id, item_idx + 1)
@@ -2356,11 +2675,14 @@ def render_category_item(category_id: str, item_idx: int, show_details: bool = F
         prev_title = get_category_item_title(category_id, item_idx - 1)
         lines.extend(_menu_line("P", f"Previous: {prev_title}"))
 
+    back_label = f"Back to {return_label}" if return_label else f"Back to {cat['title']}"
+    lines.extend(_menu_line("B", back_label))
+    if exit_label:
+        lines.extend(_menu_line("X", f"Return to {exit_label}"))
     lines.extend([
-        *_menu_line("B", f"Back to {cat['title']} Index"),
-        *_menu_line("H", "Home (How to Use Categories)"),
-        *_menu_line("M", "Enter Main Research Console"),
-        *_menu_line("W", "Return to Main Welcome Menu"),
+        *_menu_line("H", "All Help Categories (Index)"),
+        *_menu_line("M", "Use ATLAS (Main Console)"),
+        *_menu_line("W", "Welcome Screen"),
         *_menu_line("Q", "Quit ATLAS"),
     ])
 
@@ -2373,55 +2695,43 @@ def render_category_item(category_id: str, item_idx: int, show_details: bool = F
 
 
 def get_non_interactive_usage_guide() -> str:
-    """Render comprehensive, verified operational guidance for non-interactive use.
-
-    Preserves verified command-line invocation patterns, prerequisites, component CLIs,
-    and artifact directories while pointing users to the in-CLI interactive guide.
-    """
-    title = "HOW TO USE ATLAS -- Operational Research Guide"
+    """Render concise operational guidance for non-interactive use (--usage)."""
+    title = "HOW TO USE ATLAS -- Operational Quick Guide"
     path_label = "ATLAS CLI / Non-Interactive Operational Guide"
-    hint = "Run without --usage to launch the full interactive terminal guide."
+    hint = "Run without --usage to launch the interactive console."
 
     lines: list[str] = [
         *_meta_lines(path_label, hint),
         *_section_header("1. Environment & Prerequisites"),
         *_wrap_body(
-            "ATLAS requires Python 3.10+ (tested with Python 3.13) and standard "
-            "scientific dependencies (pandas, scikit-learn, scipy, openai, matplotlib)."
+            "ATLAS requires Python 3.10+ (tested with Python 3.13) and scientific "
+            "packages (pandas, scikit-learn, scipy, openai, matplotlib)."
         ),
-        *_wrap_body("Activate the virtual environment (.venv) and set your OpenAI API key:"),
         "    pip install -r requirements.txt",
         "    export OPENAI_API_KEY='your-key-here'  # or configure in .env",
         "",
         _subtle_rule("-", "brown"),
         "",
-        *_section_header("2. Interactive Learning Guide & Research Console"),
-        *_wrap_body(
-            "Launch the interactive console from nids-smell-audit/Phase3:"
-        ),
+        *_section_header("2. Interactive Console Navigation"),
         "    python interface/cli.py",
-        *_wrap_body(
-            "From the welcome screen, select [3] How to Use ATLAS to open the redesigned "
-            "interactive learning guide, or [1] Enter ATLAS to access:"
-        ),
-        "    [1] Batch Runtime : Multi-round batch pipeline execution & inspection",
-        "    [2] Components    : Isolated execution & debugging of individual agents",
-        "    [3] Session Config: Switch datasets, LLM models, and trace modes",
+        *_wrap_body("Welcome Screen options:"),
+        "    [1] Use ATLAS        : Analyze datasets, debug components & config",
+        "    [2] Paper            : Experiments, ablations, baselines & repro",
+        "    [3] More About ATLAS : Help & guide, Concept & reference",
+        "",
+        *_wrap_body("Inside Use ATLAS -> Analyze Dataset -> Run Partition:"),
+        "    [1] Run Full Partition Audit  |  [2] Run Full Round",
+        "    [3] Run Only Cognitive Chain  |  [4] Run Workers",
         "",
         _subtle_rule("-", "brown"),
         "",
-        *_section_header("3. Non-Interactive & Full-Batch Execution"),
-        *_wrap_body(
-            "Execute end-to-end multi-round batch investigations without manual interaction:"
-        ),
+        *_section_header("3. Non-Interactive & Full-Partition Execution"),
         '    python -c "from main import main_phase3a_batch; main_phase3a_batch()"',
-        *_wrap_body("Or via the batch orchestrator CLI:"),
         "    python -m phase3_runtime.orchestrator --mode full_batch",
         "",
         _subtle_rule("-", "brown"),
         "",
         *_section_header("4. Granular Component CLIs"),
-        *_wrap_body("Each research component can be invoked independently for targeted inspection:"),
         "    python -m semantic_extraction.cli --dataset <partition.csv>",
         "    python -m investigation_analysis.cli --metadata <metadata.json>",
         "    python -m hypothesis_ranking.cli --hypotheses <hypotheses.json>",
@@ -2435,27 +2745,23 @@ def get_non_interactive_usage_guide() -> str:
         _subtle_rule("-", "brown"),
         "",
         *_section_header("5. Artifact Locations & Reproducibility"),
-        *_wrap_body("All ATLAS executions produce structured, inspectable artifacts on disk:"),
-        "    logs/final_batch_report_runs/: Final multi-round partition audit reports",
+        "    logs/final_batch_report_runs/: Final multi-round partition reports",
         "    logs/round_report_runs/      : Scoped single-round audit reports",
-        "    logs/phase3a_runtime_runs/   : Master batch ledgers, manifests & event streams",
-        "    logs/worker_runs/            : Worker traces, ReAct steps & tool observations",
+        "    logs/phase3a_runtime_runs/   : Master ledgers, manifests & events",
+        "    logs/worker_runs/            : Worker traces, ReAct steps & tools",
         "    docs/batch_reports/          : Benchmark partition reference dossiers",
-        "    final_dataset/               : Phase 3B cross-partition merged dataset reports",
+        "    final_dataset/               : Cross-partition merged reports",
         "",
         _subtle_rule("-", "brown"),
         "",
-        *_section_header("6. In-CLI Interactive Guide Hierarchy"),
-        *_wrap_body(
-            "Run 'python interface/cli.py' and press [3] to explore the full interactive guide:"
-        ),
-        "    [1] Getting Started with ATLAS (NIDS problem & epistemic hierarchy)",
-        "    [2] Ways to Run ATLAS (Execution scopes & real CLI paths)",
-        "    [3] General Investigation Flow (7-stage pipeline walkthrough)",
-        "    [4] Components (All 12 active Phase 3A/3B components)",
-        "    [5] Tools (All 10 registered analytical tools)",
-        "    [6] Debugging & Observability (12 diagnostic stages & 14 failure guides)",
-        "    [7] Reports & Persisted Outputs (Round reports vs final batch reports)",
+        *_section_header("6. In-CLI Interactive Guide Categories"),
+        "    [1] Getting Started with ATLAS",
+        "    [2] Ways to Run ATLAS",
+        "    [3] General Investigation Flow",
+        "    [4] Components (All 11 active Phase 3A/3B components)",
+        "    [5] Tools (All 13 registered analytical tools)",
+        "    [6] Debugging & Observability",
+        "    [7] Reports & Persisted Outputs",
     ]
 
     return _block(title, lines)

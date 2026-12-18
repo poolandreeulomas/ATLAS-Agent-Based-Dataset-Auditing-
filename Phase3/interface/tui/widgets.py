@@ -9,7 +9,7 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.containers import Horizontal, VerticalScroll
 from textual.message import Message
-from textual.widgets import OptionList, Static
+from textual.widgets import Button, OptionList, Static
 from textual.widgets.option_list import Option
 
 from interface.welcome import ATLAS_DESCRIPTOR, ATLAS_TAGLINE, get_display_theme
@@ -184,6 +184,16 @@ class AtlasHeader(Horizontal):
     def compose(self) -> ComposeResult:
         yield Static(self._build_left(), id="header-left")
         yield Static(self._build_right(), id="header-right")
+        btn = Button("⇄ Classic [M]", id="btn-switch-classic", classes="header-switch-btn")
+        btn.tooltip = "Switch to the Classic Terminal UI (M)"
+        yield btn
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "btn-switch-classic":
+            event.stop()
+            switch_fn = getattr(self.app, "switch_to_classic_ui", None)
+            if callable(switch_fn):
+                switch_fn()
 
     def _build_left(self) -> Text:
         tok = _tokens()

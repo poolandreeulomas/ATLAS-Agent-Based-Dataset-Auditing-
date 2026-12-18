@@ -95,6 +95,7 @@ class MainConsoleScreen(AtlasScreen):
         yield AtlasFooter([
             ("↑↓", "Navigate"),
             ("↵", "Open"),
+            ("M", "Classic UI"),
             ("H", "Help"),
             ("B", "Back"),
             ("W", "Welcome"),

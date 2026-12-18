@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from rich.segment import Segment
 from rich.style import Style
+from textual.binding import Binding
 from textual.color import Gradient
 from textual.containers import Vertical, VerticalScroll
 from textual.events import Key
@@ -51,6 +52,9 @@ class AtlasScreen(Screen[None]):
     BREADCRUMB: str = ""
     HELP_SECTION_KEY: str | None = None
     ORIGIN_LABEL: str = "Previous Screen"
+    BINDINGS = [
+        Binding("m", "switch_to_classic", "Classic UI", show=False),
+    ]
 
     @property
     def atlas_app(self) -> AtlasTuiApp:
@@ -105,8 +109,11 @@ class AtlasScreen(Screen[None]):
             origin_label=self.ORIGIN_LABEL,
         )
 
+    def action_switch_to_classic(self) -> None:
+        self.atlas_app.switch_to_classic_ui()
+
     def action_quit_app(self) -> None:
-        self.app.exit()
+        self.app.exit(result=None)
 
     def handle_action(self, action_id: str) -> None:
         """Override in subclasses to react to an ActionList selection."""

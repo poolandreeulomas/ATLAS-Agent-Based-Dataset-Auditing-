@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from textual.app import App
+from textual.binding import Binding
+from textual.screen import ModalScreen
 from textual.theme import Theme
 
 from interface.tui.bridge import AtlasCliBridge
@@ -122,12 +124,15 @@ ATLAS_NIGHT_THEME = Theme(
 )
 
 
-class AtlasTuiApp(App[None]):
+class AtlasTuiApp(App["str | None"]):
     """Modern reactive terminal interface for ATLAS."""
 
     TITLE = "ATLAS"
     SUB_TITLE = "Agent-Based Dataset Auditing Framework"
     CSS_PATH = str(Path(__file__).resolve().parent / "styles.tcss")
+    BINDINGS = [
+        Binding("m", "switch_to_classic_ui", "Classic UI", show=False),
+    ]
 
     def __init__(
         self,
@@ -284,8 +289,42 @@ class AtlasTuiApp(App[None]):
             self.notify(f"Classic handoff unavailable: {exc}", severity="warning")
             return None
 
+    def _resolve_classic_target_screen(self) -> str:
+        """Map the active TUI screen to the closest equivalent Classic CLI screen."""
+        screen = self.screen
+        name = getattr(screen, "name", None) or ""
+        cls_name = screen.__class__.__name__
+        if name in {"welcome", "more_about", "main", "phase3a_runtime", "run_partition", "phase3a", "session"}:
+            return str(name)
+        if cls_name == "PaperHubScreen":
+            return "paper"
+        if cls_name in {"SavedRunsScreen", "RunInspectorScreen", "LiveRunScreen"}:
+            return "phase3a_runtime"
+        if cls_name == "HelpScreen":
+            return "more_about"
+        return "welcome"
 
-def run_tui(*, initial_screen: str = "welcome", theme: str = "day") -> None:
+    def switch_to_classic_ui(self) -> None:
+        """Exit the Textual TUI cleanly and hand control back to the Classic CLI."""
+        screen = self.screen
+        if isinstance(screen, ModalScreen):
+            return
+        if screen.__class__.__name__ == "LiveRunScreen" and getattr(screen, "_state", "") == "running":
+            self.notify("Wait for the active run to finish before switching UIs.", severity="warning")
+            return
+        target = self._resolve_classic_target_screen()
+        self.exit(result=f"classic:{target}")
+
+    def action_switch_to_classic_ui(self) -> None:
+        self.switch_to_classic_ui()
+
+
+def run_tui(
+    *,
+    initial_screen: str = "welcome",
+    theme: str = "day",
+    cli: NidsAgentCli | None = None,
+) -> str | None:
     """Create and execute the ATLAS Textual application."""
-    app = AtlasTuiApp(initial_screen=initial_screen, theme=theme)
-    app.run()
+    app = AtlasTuiApp(initial_screen=initial_screen, theme=theme, cli=cli)
+    return app.run()

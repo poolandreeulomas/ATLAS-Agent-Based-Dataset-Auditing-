@@ -29,6 +29,23 @@ AtlasHeader #header-right {
     content-align: right middle;
 }
 
+AtlasHeader .header-switch-btn {
+    width: auto;
+    height: 1;
+    min-width: 12;
+    border: none;
+    background: $keycap-bg;
+    color: $keycap-fg;
+    padding: 0 1;
+    margin-left: 2;
+    text-style: bold;
+}
+
+AtlasHeader .header-switch-btn:hover {
+    background: $primary;
+    color: $pill-primary-fg;
+}
+
 AtlasFooter {
     dock: bottom;
     height: 2;

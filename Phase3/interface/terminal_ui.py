@@ -240,6 +240,7 @@ def render_main_menu(
                 "[3] Session Configuration",
                 "    Select dataset/partition, LLM models, and parameters.",
                 "",
+                "[M] Modern TUI (Interactive Panel UI)",
                 "[H] Help (Quick Guide)",
                 "[B] Welcome Screen",
                 "[Q] Quit",

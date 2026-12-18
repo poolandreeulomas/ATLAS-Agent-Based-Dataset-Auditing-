@@ -39,6 +39,7 @@ class WelcomeScreen(AtlasScreen):
             ("↵", "Open"),
             ("1-3", "Jump"),
             ("T", f"Switch to {mode_next}"),
+            ("M", "Classic UI"),
             ("0", "Exit"),
         ]
 

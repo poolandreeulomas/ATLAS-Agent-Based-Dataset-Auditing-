@@ -303,6 +303,14 @@ def render_welcome_screen(
             rendered_menu.append(f"  [{key}] {title}")
             rendered_menu.append(f"      {desc}")
 
+    if use_color:
+        rendered_menu.append(
+            f"  {style('[M]', 'gold', bold=True)} {style('Modern TUI', 'amber', bold=True)} "
+            f"{style('-- Switch to interactive panel UI.', 'muted')}"
+        )
+    else:
+        rendered_menu.append("  [M] Modern TUI -- Switch to interactive panel UI.")
+
     sections = [
         top_rule,
         logo,

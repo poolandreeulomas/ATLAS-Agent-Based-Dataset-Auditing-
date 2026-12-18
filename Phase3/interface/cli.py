@@ -680,6 +680,7 @@ class NidsAgentCli:
         self._selected_tool_name: str | None = None
         self._session_run_counter = get_next_run_index(LOG_DIR) - 1
         self._running = True
+        self._switch_to_tui_screen: str | None = None
         self._concept_chapter_idx = 0
         self._how_to_use_category: str = "getting_started"
         self._how_to_use_item_idx: int = 0
@@ -910,16 +911,32 @@ class NidsAgentCli:
             return None
         return "section_help"
 
+    def _request_switch_to_tui(self, target_screen: str) -> str:
+        """Stop the classic CLI loop cleanly so main() can launch the Modern TUI."""
+        try:
+            import interface.tui.app  # noqa: F401
+        except ImportError as exc:
+            self._show_error(
+                f"Modern TUI requires the optional 'textual' package ({exc}). "
+                "Install it with: pip install -r requirements-tui.txt"
+            )
+            return target_screen
+        self._switch_to_tui_screen = target_screen
+        self._running = False
+        return target_screen
+
     def _welcome_menu(self) -> str | None:
         self._render(
             render_welcome_screen(
                 dataset_name=self._get_selected_dataset_label(),
             )
         )
-        choice = self._read_menu_choice({"1", "2", "3", "T", "0", "Q"})
+        choice = self._read_menu_choice({"1", "2", "3", "M", "T", "0", "Q"})
         if choice in {"0", "Q"}:
             self._quit()
             return None
+        if choice == "M":
+            return self._request_switch_to_tui("welcome")
         if choice == "T":
             toggle_display_theme()
             return "welcome"
@@ -1220,10 +1237,12 @@ class NidsAgentCli:
             )
         )
 
-        choice = self._read_menu_choice({"1", "2", "3", "H", "B", "0", "W", "Q"})
+        choice = self._read_menu_choice({"1", "2", "3", "M", "H", "B", "0", "W", "Q"})
         if choice == "Q":
             self._quit()
             return None
+        if choice == "M":
+            return self._request_switch_to_tui("main")
         if choice == "H":
             return self._open_section_help(
                 "use_atlas",
@@ -11217,10 +11236,12 @@ def main(args: list[str] | None = None) -> None:
         return
 
     initial_screen = "main" if parsed_args.skip_welcome else "welcome"
-    if parsed_args.tui:
+    ui_mode = "tui" if parsed_args.tui else "classic"
+    next_tui_screen = initial_screen
+
+    if ui_mode == "tui":
         try:
-            from interface.tui.app import run_tui
-            from interface.welcome import get_display_theme
+            from interface.tui.app import run_tui  # noqa: F401
         except ImportError as exc:
             print(
                 f"ATLAS TUI requires the optional 'textual' package ({exc}).\n"
@@ -11229,12 +11250,39 @@ def main(args: list[str] | None = None) -> None:
                 "Or launch the classic CLI without --tui."
             )
             return
-        run_tui(initial_screen=initial_screen, theme=get_display_theme())
-        return
 
     cli = NidsAgentCli(initial_screen=initial_screen)
     try:
-        cli.run()
+        while True:
+            if ui_mode == "tui":
+                from interface.tui.app import run_tui
+                from interface.welcome import get_display_theme
+
+                result = run_tui(
+                    initial_screen=next_tui_screen,
+                    theme=get_display_theme(),
+                    cli=cli,
+                )
+                if isinstance(result, str) and result.startswith("classic"):
+                    target_classic = result.split(":", 1)[1] if ":" in result else "welcome"
+                    if target_classic not in cli._screen_handlers:
+                        target_classic = "welcome"
+                    cli._switch_to_tui_screen = None
+                    cli._current_screen = target_classic
+                    cli._running = True
+                    ui_mode = "classic"
+                    continue
+                break
+
+            cli.run()
+            target_tui = getattr(cli, "_switch_to_tui_screen", None)
+            if target_tui:
+                cli._switch_to_tui_screen = None
+                cli._running = True
+                next_tui_screen = target_tui
+                ui_mode = "tui"
+                continue
+            break
     except KeyboardInterrupt:
         print()
         print("Exiting ATLAS.")

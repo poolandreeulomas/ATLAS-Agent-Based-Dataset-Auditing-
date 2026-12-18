@@ -588,3 +588,65 @@ def test_cli_tui_flag_degrades_gracefully_when_textual_missing(monkeypatch, caps
     out = capsys.readouterr().out
     assert "requirements-tui.txt" in out
     assert "without --tui" in out
+
+
+def test_tui_header_button_and_shortcut_switch_to_classic():
+    from textual.widgets import Button
+
+    async def _scenario_click_welcome() -> str | None:
+        app = AtlasTuiApp(initial_screen="welcome", theme="day")
+        async with app.run_test(size=(110, 28)) as pilot:
+            await pilot.pause()
+            btn = app.screen.query_one("#btn-switch-classic", Button)
+            await pilot.click(btn)
+            await pilot.pause()
+        return app.return_value
+
+    async def _scenario_key_from_main() -> str | None:
+        app = AtlasTuiApp(initial_screen="main", theme="day")
+        async with app.run_test(size=(110, 28)) as pilot:
+            await pilot.pause()
+            await pilot.press("m")
+            await pilot.pause()
+        return app.return_value
+
+    try:
+        assert asyncio.run(_scenario_click_welcome()) == "classic:welcome"
+        assert asyncio.run(_scenario_key_from_main()) == "classic:main"
+    finally:
+        set_display_theme("day")
+
+
+def test_bidirectional_ui_switch_loop_in_cli_main(monkeypatch):
+    import interface.cli as cli_mod
+    import interface.tui.app as tui_app_mod
+    from interface.cli import NidsAgentCli
+
+    visited: list[tuple[str, str]] = []
+
+    def _fake_welcome(self):
+        visited.append(("classic", self._current_screen))
+        return self._request_switch_to_tui("main")
+
+    def _fake_main(self):
+        visited.append(("classic", self._current_screen))
+        self._running = False
+        return None
+
+    def _fake_run_tui(*, initial_screen="welcome", theme="day", cli=None):
+        visited.append(("tui", initial_screen))
+        if len(visited) == 1:
+            return "classic:welcome"
+        return "classic:main"
+
+    monkeypatch.setattr(NidsAgentCli, "_welcome_menu", _fake_welcome)
+    monkeypatch.setattr(NidsAgentCli, "_main_menu", _fake_main)
+    monkeypatch.setattr(tui_app_mod, "run_tui", _fake_run_tui)
+
+    cli_mod.main(["--tui"])
+    assert visited == [
+        ("tui", "welcome"),
+        ("classic", "welcome"),
+        ("tui", "main"),
+        ("classic", "main"),
+    ]

@@ -8,7 +8,7 @@
 
 ![ATLAS — Agent-Based Auditing for Tabular NIDS Datasets](assets/readme/hero.svg)
 
-> **Status:** Active research prototype developed at *Universitat Politècnica de Catalunya (UPC)* (SIGMETRICS evaluation artifact in preparation). Non-commercial license ([CC BY-NC-ND 4.0](LICENSE)).
+> **Status:** Active research prototype developed at *Technical University of Vienna (TU Wien)* (SIGMETRICS evaluation artifact in preparation). Non-commercial license ([CC BY-NC-ND 4.0](LICENSE)).
 
 ---
 

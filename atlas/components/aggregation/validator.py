@@ -191,6 +191,8 @@ def repair_aggregation_handoff(
     *,
     known_evidence_refs: set[str] | None = None,
     known_evidence_ids: set[str] | None = None,
+    source_limitations: list[str] | None = None,
+    source_gap_signal_count: int = 0,
 ) -> dict[str, Any]:
     raw = aggregation_handoff if isinstance(aggregation_handoff, dict) else {}
     repaired = dict(raw)
@@ -234,6 +236,35 @@ def repair_aggregation_handoff(
                 existing_gaps.append(gap_text)
                 existing_norm.add(gap_text.lower())
         repaired["open_gaps"] = existing_gaps
+
+    current_gaps = repaired.get("open_gaps") if isinstance(repaired.get("open_gaps"), list) else []
+    if not current_gaps and (source_limitations or source_gap_signal_count > 0):
+        populated: list[str] = []
+        seen_gaps: set[str] = set()
+        for raw_lim in (source_limitations or []):
+            lim_text = _normalize_text(raw_lim)
+            if not lim_text:
+                continue
+            if len(lim_text) > 240:
+                lim_text = lim_text[:237].rstrip() + "..."
+            key = lim_text.lower()
+            if key not in seen_gaps:
+                seen_gaps.add(key)
+                populated.append(lim_text)
+            if len(populated) >= 5:
+                break
+        if not populated:
+            populated.append(
+                "One or more source worker tasks reported unresolved limitations or non-success status."
+            )
+        repaired["open_gaps"] = populated
+        repair_actions.append(
+            {
+                "field": "open_gaps",
+                "action": "populate_open_gaps_from_source_limitations",
+                "reason": f"Populated {len(populated)} open_gap entry(ies) from source worker limitations/non-success signals.",
+            }
+        )
 
     return {"repaired_output": repaired, "repair_actions": repair_actions}
 
@@ -580,7 +611,7 @@ def validate_aggregation_handoff(
         open_gaps = []
     if source_gap_signal_count > 0 and not open_gaps:
         errors.append(_issue(
-            "open_gaps", "open_gaps must remain explicit when source limitations or non-success results exist.", severity=ValidationSeverity.FATAL))
+            "open_gaps", "open_gaps must remain explicit when source limitations or non-success results exist.", severity=ValidationSeverity.REPAIRABLE))
 
     for bad_prose_ref in _extract_ungrounded_prose_refs(finding_texts + list(open_gaps), known_evidence_refs):
         errors.append(_issue(

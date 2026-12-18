@@ -421,28 +421,25 @@ def test_run_aggregation_fails_closed_on_invalid_handoff(tmp_path: Path):
         expected_task_ids=["task-hyp-1-1", "task-hyp-1-2"],
         log_dir=tmp_path / "worker_runs",
     )
-    responses = iter(
-        [
-            json.dumps(
-                {
-                    "aggregation_handoff": {
-                        "batch_id": "batch-001",
-                        "round_id": "round-001",
-                        "hypothesis_id": "hyp-1",
-                        "merged_findings": [
-                            {
-                                "text": "The wider dependency signal remains stronger than the narrow port-local shortcut.",
-                                "evidence_ids": ["invented-evidence-id"],
-                            }
-                        ],
-                        "preserved_contradiction_ids": [],
-                        "open_gaps": [],
-                        "update_focus": "Dependency strength versus localized port evidence.",
+    invalid_payload = json.dumps(
+        {
+            "aggregation_handoff": {
+                "batch_id": "batch-001",
+                "round_id": "round-001",
+                "hypothesis_id": "hyp-1",
+                "merged_findings": [
+                    {
+                        "text": "The wider dependency signal remains stronger than the narrow port-local shortcut.",
+                        "evidence_ids": ["invented-evidence-id"],
                     }
-                }
-            )
-        ]
+                ],
+                "preserved_contradiction_ids": [],
+                "open_gaps": [],
+                "update_focus": "Dependency strength versus localized port evidence.",
+            }
+        }
     )
+    responses = iter([invalid_payload, invalid_payload])
 
     bundle = run_aggregation(
         resolved["worker_result_set"],
@@ -550,28 +547,25 @@ def test_run_aggregation_still_fails_closed_when_all_findings_lack_evidence_ids(
         expected_task_ids=["task-hyp-1-1"],
         log_dir=tmp_path / "worker_runs",
     )
-    responses = iter(
-        [
-            json.dumps(
-                {
-                    "aggregation_handoff": {
-                        "batch_id": "batch-001",
-                        "round_id": "round-001",
-                        "hypothesis_id": "hyp-1",
-                        "merged_findings": [
-                            {
-                                "text": "Only an uncited statement.",
-                                "evidence_ids": [],
-                            }
-                        ],
-                        "preserved_contradiction_ids": [],
-                        "open_gaps": [],
-                        "update_focus": "Retry with grounded evidence.",
+    uncited_payload = json.dumps(
+        {
+            "aggregation_handoff": {
+                "batch_id": "batch-001",
+                "round_id": "round-001",
+                "hypothesis_id": "hyp-1",
+                "merged_findings": [
+                    {
+                        "text": "Only an uncited statement.",
+                        "evidence_ids": [],
                     }
-                }
-            )
-        ]
+                ],
+                "preserved_contradiction_ids": [],
+                "open_gaps": [],
+                "update_focus": "Retry with grounded evidence.",
+            }
+        }
     )
+    responses = iter([uncited_payload, uncited_payload])
 
     bundle = run_aggregation(
         resolved["worker_result_set"],
@@ -585,3 +579,137 @@ def test_run_aggregation_still_fails_closed_when_all_findings_lack_evidence_ids(
     assert bundle["component_run"]["status"] == "error"
     assert bundle["component_run"]["handoff_committed"] is False
     assert bundle["validation_report"]["aggregation_handoff_validation"]["ok"] is False
+
+
+def test_run_aggregation_repairs_empty_open_gaps_from_source_limitations(tmp_path: Path):
+    """Run 135 regression: empty open_gaps when source limitations exist is deterministically repaired without aborting."""
+    limitation_text = "Destination Port strata were not directly verified in this worker."
+    _run_saved_worker_bundle(
+        tmp_path,
+        task_id="task-hyp-1-1",
+        action={
+            "action_class": "relation_verification",
+            "context_ref": "e1",
+            "feature_name": "src_bytes",
+            "related_feature_name": "dst_bytes",
+        },
+        findings=["Strong relation observed between src_bytes and dst_bytes."],
+        contradictions=[],
+        limitations=[limitation_text],
+    )
+    resolved = load_worker_result_set(
+        batch_id="batch-001",
+        round_id="round-001",
+        hypothesis_id="hyp-1",
+        expected_task_ids=["task-hyp-1-1"],
+        log_dir=tmp_path / "worker_runs",
+    )
+    responses = iter(
+        [
+            json.dumps(
+                {
+                    "aggregation_handoff": {
+                        "batch_id": "batch-001",
+                        "round_id": "round-001",
+                        "hypothesis_id": "hyp-1",
+                        "merged_findings": [
+                            {
+                                "text": "src_bytes and dst_bytes move together.",
+                                "evidence_ids": ["ev_0"],
+                            }
+                        ],
+                        "preserved_contradiction_ids": [],
+                        "open_gaps": [],
+                        "update_focus": "Verify Destination Port strata next.",
+                    }
+                }
+            )
+        ]
+    )
+    bundle = run_aggregation(
+        resolved["worker_result_set"],
+        expected_task_ids=["task-hyp-1-1"],
+        llm_callable=lambda prompt_text: next(responses),
+        model_name="gpt-4.1-mini",
+        log_dir=str(tmp_path / "aggregation_runs"),
+        source_run_dirs=resolved["selected_run_dirs"],
+        max_retries=0,
+    )
+    assert bundle["component_run"]["status"] == "ok"
+    assert bundle["component_run"]["handoff_committed"] is True
+    assert limitation_text in bundle["aggregation_handoff"]["open_gaps"]
+    assert bundle["runtime_metrics"]["retry_count"] == 0
+
+
+def test_run_aggregation_retries_once_with_validator_feedback_and_succeeds(tmp_path: Path):
+    """Aggregation retries once with exact validator error feedback when the first response fails validation."""
+    _run_saved_worker_bundle(
+        tmp_path,
+        task_id="task-hyp-1-1",
+        action={
+            "action_class": "relation_verification",
+            "context_ref": "e1",
+            "feature_name": "src_bytes",
+            "related_feature_name": "dst_bytes",
+        },
+        findings=["Strong relation observed."],
+        contradictions=[],
+        limitations=[],
+    )
+    resolved = load_worker_result_set(
+        batch_id="batch-001",
+        round_id="round-001",
+        hypothesis_id="hyp-1",
+        expected_task_ids=["task-hyp-1-1"],
+        log_dir=tmp_path / "worker_runs",
+    )
+    seen_prompts: list[str] = []
+    responses = iter(
+        [
+            json.dumps(
+                {
+                    "aggregation_handoff": {
+                        "batch_id": "batch-001",
+                        "round_id": "round-001",
+                        "hypothesis_id": "hyp-1",
+                        "merged_findings": [{"text": "Uncited claim.", "evidence_ids": []}],
+                        "preserved_contradiction_ids": [],
+                        "open_gaps": [],
+                        "update_focus": "Retry.",
+                    }
+                }
+            ),
+            json.dumps(
+                {
+                    "aggregation_handoff": {
+                        "batch_id": "batch-001",
+                        "round_id": "round-001",
+                        "hypothesis_id": "hyp-1",
+                        "merged_findings": [{"text": "Grounded claim.", "evidence_ids": ["ev_0"]}],
+                        "preserved_contradiction_ids": [],
+                        "open_gaps": [],
+                        "update_focus": "Grounded update focus.",
+                    }
+                }
+            ),
+        ]
+    )
+
+    def _call(prompt_text: str) -> str:
+        seen_prompts.append(prompt_text)
+        return next(responses)
+
+    bundle = run_aggregation(
+        resolved["worker_result_set"],
+        expected_task_ids=["task-hyp-1-1"],
+        llm_callable=_call,
+        model_name="gpt-4.1-mini",
+        log_dir=str(tmp_path / "aggregation_runs"),
+        source_run_dirs=resolved["selected_run_dirs"],
+        max_retries=1,
+    )
+    assert bundle["component_run"]["status"] == "ok"
+    assert bundle["component_run"]["handoff_committed"] is True
+    assert bundle["runtime_metrics"]["retry_count"] == 1
+    assert len(seen_prompts) == 2
+    assert "VALIDATION FEEDBACK" in seen_prompts[1]

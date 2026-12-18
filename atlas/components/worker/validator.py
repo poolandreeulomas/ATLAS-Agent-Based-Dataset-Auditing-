@@ -292,6 +292,8 @@ def validate_worker_step_decision(
     batch_prior_signatures: set[tuple[str, str, str]] | None = None,
     has_acquired_evidence: bool = True,
     remaining_novel_actions: int | None = None,
+    allow_intra_step_duplicate_warning: bool = False,
+    reject_prior_duplicates: bool = False,
 ) -> dict[str, Any]:
     raw = parsed_step if isinstance(parsed_step, dict) else {}
     errors: list[dict[str, str]] = []
@@ -366,11 +368,15 @@ def validate_worker_step_decision(
         seen_action_signatures: set[tuple[str, str, str]] = set()
         prior_sigs = set(prior_action_signatures or ())
         batch_sigs = set(batch_prior_signatures or ())
+        prior_dup_indices: list[int] = []
+        intra_step_dup_count = 0
+        valid_action_dict_count = 0
         for index, action in enumerate(actions):
             if not isinstance(action, dict):
                 errors.append(
                     _error(f"actions[{index}]", "Each action must be an object."))
                 continue
+            valid_action_dict_count += 1
             _validate_action(action, f"actions[{index}]")
             action_signature = canonical_action_signature(
                 str(action.get("action_class") or "").strip(),
@@ -378,19 +384,18 @@ def validate_worker_step_decision(
                 str(action.get("related_feature_name") or "").strip() or None,
             )
             if action_signature in seen_action_signatures:
-                errors.append(
-                    _error(
-                        f"actions[{index}]",
-                        "Duplicate action within the same step; each action in actions[] must target a unique canonical (action_class, feature_name, related_feature_name) regardless of context_ref.",
-                    )
+                intra_step_dup_count += 1
+                issue = _error(
+                    f"actions[{index}]",
+                    "Duplicate action within the same step; each action in actions[] must target a unique canonical (action_class, feature_name, related_feature_name) regardless of context_ref.",
                 )
+                if allow_intra_step_duplicate_warning:
+                    warnings.append(issue)
+                else:
+                    errors.append(issue)
             elif action_signature in prior_sigs:
-                errors.append(
-                    _error(
-                        f"actions[{index}]",
-                        "Duplicate canonical action already executed (or failed deterministically) in a prior step of this worker; choose an untried action or finish.",
-                    )
-                )
+                prior_dup_indices.append(index)
+                seen_action_signatures.add(action_signature)
             elif action_signature in batch_sigs:
                 # BatchEvidenceStore serves exact cached hits at 0ms; warn instead of failing the worker.
                 warnings.append(
@@ -402,6 +407,20 @@ def validate_worker_step_decision(
                 seen_action_signatures.add(action_signature)
             else:
                 seen_action_signatures.add(action_signature)
+        all_prior_only = (
+            valid_action_dict_count > 0
+            and len(prior_dup_indices) > 0
+            and (len(prior_dup_indices) + intra_step_dup_count) == valid_action_dict_count
+        )
+        for index in prior_dup_indices:
+            issue = _error(
+                f"actions[{index}]",
+                "Duplicate canonical action already executed (or failed deterministically) in a prior step of this worker; choose an untried action or finish.",
+            )
+            if reject_prior_duplicates and all_prior_only:
+                errors.append(issue)
+            else:
+                warnings.append(issue)
 
     if decision == "finish":
         allowed_key_sets = [

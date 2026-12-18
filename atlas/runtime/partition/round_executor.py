@@ -44,19 +44,44 @@ def _artifact_path(bundle: dict[str, Any], key: str = "component_run_path") -> s
     return str(artifact_paths.get(key, "") or "").strip()
 
 
+def _attach_partial_manifest(
+    exc: BaseException,
+    manifest: RoundManifest | None,
+    *,
+    state_version: int | None = None,
+    terminal_reason: str = "",
+) -> BaseException:
+    if manifest is not None and not hasattr(exc, "partial_round_manifest"):
+        manifest.status = "failed"
+        if terminal_reason and not manifest.terminal_reason:
+            manifest.terminal_reason = terminal_reason
+        if state_version is not None:
+            manifest.end_state_version = int(state_version)
+        setattr(exc, "partial_round_manifest", manifest)
+    return exc
+
+
 def _require_component_ok(
     component_name: str,
     bundle: dict[str, Any],
     *,
     predicate: Callable[[dict[str, Any]], bool] | None = None,
+    partial_manifest: RoundManifest | None = None,
+    state_version: int | None = None,
 ) -> None:
     component_run = dict(bundle.get("component_run", {}) or {})
     if not bool(component_run.get("validation_ok", False)):
-        raise RuntimeError(
-            f"{component_name} returned a non-authoritative bundle.")
+        raise _attach_partial_manifest(
+            RuntimeError(f"{component_name} returned a non-authoritative bundle."),
+            partial_manifest,
+            state_version=state_version,
+        )
     if predicate is not None and not predicate(bundle):
-        raise RuntimeError(
-            f"{component_name} did not commit the expected runtime artifact.")
+        raise _attach_partial_manifest(
+            RuntimeError(f"{component_name} did not commit the expected runtime artifact."),
+            partial_manifest,
+            state_version=state_version,
+        )
 
 
 def _llm_callable_for(
@@ -214,28 +239,76 @@ def _await_workers_and_run_aggregation(
     worker_bundles: list[dict[str, Any]] = []
     worker_results: list[dict[str, Any]] = []
     source_run_dirs: list[str] = []
+    failed_workers: list[dict[str, str]] = []
+    succeeded_count = 0
+    last_worker_error = ""
     # Barrier: report expected workers before awaiting
     phase_message("hypothesis", f"WAITING FOR {len(task_ids)} WORKERS",
                   hypothesis_id=hypothesis_id, round_id=round_id)
     barrier_status("hypothesis_aggregator", expected=len(task_ids), completed=0,
                    waiting_for=task_ids, batch_id=batch_id, round_id=round_id, hypothesis_id=hypothesis_id)
 
-    for worker_future in worker_futures:
-        worker_bundle = worker_future.result()
-        _require_component_ok(
-            "worker",
-            worker_bundle,
-            predicate=lambda payload: bool(
-                dict(payload.get("component_run", {}) or {}).get(
-                    "result_committed", False)
-            ),
+    for idx, worker_future in enumerate(worker_futures):
+        expected_tid = task_ids[idx] if idx < len(task_ids) else f"task_{idx + 1}"
+        worker_bundle: dict[str, Any] | None = None
+        try:
+            worker_bundle = worker_future.result()
+            _require_component_ok(
+                "worker",
+                worker_bundle,
+                predicate=lambda payload: bool(
+                    dict(payload.get("component_run", {}) or {}).get(
+                        "result_committed", False)
+                ),
+            )
+            worker_bundles.append(worker_bundle)
+            worker_results.append(
+                dict(worker_bundle.get("worker_result", {}) or {}))
+            worker_run_path = _artifact_path(worker_bundle)
+            if worker_run_path:
+                source_run_dirs.append(str(Path(worker_run_path).parent))
+            succeeded_count += 1
+        except Exception as exc:  # noqa: BLE001
+            last_worker_error = str(exc)
+            tid = expected_tid
+            reason = str(exc) or "worker execution failed"
+            if isinstance(worker_bundle, dict):
+                worker_bundles.append(worker_bundle)
+                comp_run = dict(worker_bundle.get("component_run", {}) or {})
+                tid = str(comp_run.get("task_id") or expected_tid).strip() or expected_tid
+                budget_info = dict(
+                    (worker_bundle.get("operational_trace") or {}).get("budget_consumption") or {}
+                )
+                term_cause = str(budget_info.get("termination_cause") or "").strip()
+                if term_cause:
+                    reason = f"{term_cause}: {reason}"
+            failed_workers.append({"task_id": tid, "reason": reason})
+            worker_results.append(
+                {
+                    "task_id": tid,
+                    "hypothesis_id": hypothesis_id,
+                    "status": "failed",
+                    "findings": [],
+                    "evidence_refs": [],
+                    "contradictions": [],
+                    "limitations": [
+                        f"Worker task '{tid}' did not commit an authoritative result ({reason})."
+                    ],
+                }
+            )
+            phase_message(
+                "hypothesis",
+                f"WORKER {tid} FAILED ({reason}); continuing with surviving workers",
+                hypothesis_id=hypothesis_id,
+                round_id=round_id,
+            )
+
+    if worker_futures and succeeded_count == 0:
+        err = RuntimeError(
+            f"All {len(worker_futures)} worker(s) failed for hypothesis '{hypothesis_id}': {last_worker_error}"
         )
-        worker_bundles.append(worker_bundle)
-        worker_results.append(
-            dict(worker_bundle.get("worker_result", {}) or {}))
-        worker_run_path = _artifact_path(worker_bundle)
-        if worker_run_path:
-            source_run_dirs.append(str(Path(worker_run_path).parent))
+        setattr(err, "worker_bundles", worker_bundles)
+        raise err
 
     worker_result_set = build_worker_result_set(
         batch_id=batch_id,
@@ -269,6 +342,7 @@ def _await_workers_and_run_aggregation(
     return {
         "worker_bundles": worker_bundles,
         "aggregation_bundle": aggregation_bundle,
+        "failed_workers": failed_workers,
     }
 
 
@@ -459,7 +533,12 @@ def execute_round(
         temperature=temperature,
         caller_mode=caller_mode,
     )
-    _require_component_ok("planner", planner_bundle)
+    _require_component_ok(
+        "planner",
+        planner_bundle,
+        partial_manifest=manifest,
+        state_version=manifest.start_state_version,
+    )
     manifest.planner_run_path = _artifact_path(planner_bundle)
 
     router_bundles: list[dict[str, Any]] = []
@@ -536,7 +615,12 @@ def execute_round(
                 temperature=temperature,
                 caller_mode=caller_mode,
             )
-            _require_component_ok("router", router_bundle)
+            _require_component_ok(
+                "router",
+                router_bundle,
+                partial_manifest=manifest,
+                state_version=manifest.start_state_version,
+            )
             router_bundles.append(router_bundle)
             worker_tasks = [
                 dict(item)
@@ -624,7 +708,12 @@ def execute_round(
                 temperature=temperature,
                 caller_mode=caller_mode,
             )
-            _require_component_ok("router", router_bundle)
+            _require_component_ok(
+                "router",
+                router_bundle,
+                partial_manifest=manifest,
+                state_version=manifest.start_state_version,
+            )
             router_bundles.append(router_bundle)
             execution_record.router_run_path = _artifact_path(router_bundle)
 
@@ -725,6 +814,9 @@ def execute_round(
         phase_message(
             "round", f"WAITING FOR {len(hypothesis_future_order)} HYPOTHESIS AGGREGATIONS", batch_id=batch_id, round_id=round_id)
 
+        attempted_hypotheses = 0
+        succeeded_hypotheses = 0
+        failed_hypothesis_errors: list[str] = []
         for hypothesis_id in hypothesis_future_order:
             execution_record = hypothesis_records[hypothesis_id]
             aggregation_future = hypothesis_aggregation_futures.get(
@@ -733,7 +825,32 @@ def execute_round(
                 manifest.hypothesis_runs.append(execution_record)
                 continue
 
-            aggregation_result = aggregation_future.result()
+            attempted_hypotheses += 1
+            try:
+                aggregation_result = aggregation_future.result()
+            except Exception as exc:  # noqa: BLE001
+                failed_worker_bundles = list(getattr(exc, "worker_bundles", []) or [])
+                if failed_worker_bundles:
+                    worker_bundles.extend(failed_worker_bundles)
+                    worker_by_hypothesis_id[hypothesis_id] = failed_worker_bundles
+                    execution_record.worker_run_paths = [
+                        _artifact_path(wb)
+                        for wb in failed_worker_bundles
+                        if _artifact_path(wb)
+                    ]
+                execution_record.status = "failed"
+                execution_record.end_state_version = execution_record.start_state_version
+                manifest.hypothesis_runs.append(execution_record)
+                failed_hypothesis_errors.append(f"{hypothesis_id}: {exc}")
+                phase_message(
+                    "round",
+                    f"HYPOTHESIS {hypothesis_id} FAILED ({exc}); continuing with surviving hypotheses",
+                    batch_id=batch_id,
+                    round_id=round_id,
+                )
+                continue
+
+            succeeded_hypotheses += 1
             hypothesis_worker_bundles = list(
                 aggregation_result.get("worker_bundles", []))
             aggregation_bundle = dict(
@@ -752,11 +869,22 @@ def execute_round(
             execution_record.status = "aggregated"
             manifest.hypothesis_runs.append(execution_record)
 
+        if attempted_hypotheses > 0 and succeeded_hypotheses == 0:
+            raise _attach_partial_manifest(
+                RuntimeError(
+                    f"All {attempted_hypotheses} hypothesis execution(s) failed in {round_id}: "
+                    + "; ".join(failed_hypothesis_errors)
+                ),
+                manifest,
+                state_version=manifest.start_state_version,
+                terminal_reason="all_hypotheses_failed",
+            )
+
         barrier_status(
             "round",
             expected=len(hypothesis_future_order),
             completed=len(
-                [record for record in manifest.hypothesis_runs if record.status != "no_tasks"]),
+                [record for record in manifest.hypothesis_runs if record.status not in {"no_tasks", "failed"}]),
             waiting_for=[],
             batch_id=batch_id,
             round_id=round_id,
@@ -771,7 +899,7 @@ def execute_round(
         batch_id=batch_id,
         round_id=round_id,
         selected_hypothesis_ids=[
-            record.hypothesis_id for record in manifest.hypothesis_runs if record.status != "no_tasks"],
+            record.hypothesis_id for record in manifest.hypothesis_runs if record.status not in {"no_tasks", "failed"}],
         source_aggregation_bundles=aggregation_bundles,
         llm_callable=_llm_callable_for(
             llm_callables, "inter_hypothesis_aggregation"),
@@ -810,7 +938,7 @@ def execute_round(
 
     if stop_after_phase == "aggregation":
         for execution_record in manifest.hypothesis_runs:
-            if execution_record.status != "no_tasks":
+            if execution_record.status not in {"no_tasks", "failed"}:
                 execution_record.end_state_version = execution_record.start_state_version
                 execution_record.status = "aggregated"
         manifest.status = "completed"
@@ -832,40 +960,53 @@ def execute_round(
             "terminal_reason": manifest.terminal_reason,
         }
 
+    state_manager_failed_errors: list[str] = []
     for execution_record in manifest.hypothesis_runs:
-        if execution_record.status == "no_tasks":
+        if execution_record.status in {"no_tasks", "failed"}:
             continue
 
         state_manager_projection = dict(
             projection_by_hypothesis_id.get(execution_record.hypothesis_id, {})
         )
-        state_manager_bundle = run_state_manager(
-            current_state,
-            state_manager_projection,
-            llm_callable=_llm_callable_for(llm_callables, "state_manager"),
-            model_name=model_name,
-            temperature=temperature,
-            caller_mode=caller_mode,
-            expected_prior_state_version=int(
-                current_state.get("state_version") or 0),
-            prior_state_origin="phase3a_runtime_round",
-            prior_state_source={
-                "batch_id": batch_id,
-                "round_id": round_id,
-                "round_index": round_index,
-                "analysis_mode": analysis_mode,
-                "global_aggregation_summary": global_aggregation_summary,
-            },
-            max_retries=max(1, int(max_worker_retries or 0)),
-        )
-        _require_component_ok(
-            "state_manager",
-            state_manager_bundle,
-            predicate=lambda payload: bool(
-                dict(payload.get("component_run", {}) or {}).get(
-                    "state_committed", False)
-            ),
-        )
+        try:
+            state_manager_bundle = run_state_manager(
+                current_state,
+                state_manager_projection,
+                llm_callable=_llm_callable_for(llm_callables, "state_manager"),
+                model_name=model_name,
+                temperature=temperature,
+                caller_mode=caller_mode,
+                expected_prior_state_version=int(
+                    current_state.get("state_version") or 0),
+                prior_state_origin="phase3a_runtime_round",
+                prior_state_source={
+                    "batch_id": batch_id,
+                    "round_id": round_id,
+                    "round_index": round_index,
+                    "analysis_mode": analysis_mode,
+                    "global_aggregation_summary": global_aggregation_summary,
+                },
+                max_retries=max(1, int(max_worker_retries or 0)),
+            )
+            _require_component_ok(
+                "state_manager",
+                state_manager_bundle,
+                predicate=lambda payload: bool(
+                    dict(payload.get("component_run", {}) or {}).get(
+                        "state_committed", False)
+                ),
+            )
+        except Exception as exc:  # noqa: BLE001
+            execution_record.status = "failed"
+            execution_record.end_state_version = int(current_state.get("state_version") or 0)
+            state_manager_failed_errors.append(f"{execution_record.hypothesis_id}: {exc}")
+            phase_message(
+                "round",
+                f"STATE_MANAGER {execution_record.hypothesis_id} FAILED ({exc}); continuing with surviving hypotheses",
+                batch_id=batch_id,
+                round_id=round_id,
+            )
+            continue
         state_manager_bundles.append(state_manager_bundle)
         execution_record.state_manager_run_path = _artifact_path(
             state_manager_bundle)
@@ -874,6 +1015,17 @@ def execute_round(
         execution_record.end_state_version = int(
             current_state.get("state_version") or 0)
         execution_record.status = "completed"
+
+    if not state_manager_bundles and state_manager_failed_errors:
+        raise _attach_partial_manifest(
+            RuntimeError(
+                f"All state_manager updates failed in {round_id}: "
+                + "; ".join(state_manager_failed_errors)
+            ),
+            manifest,
+            state_version=int(current_state.get("state_version") or 0),
+            terminal_reason="all_state_managers_failed",
+        )
 
     if not state_manager_bundles:
         manifest.status = "terminated"
@@ -924,7 +1076,12 @@ def execute_round(
                 "worker": worker_bundles,
             },
         )
-        _require_component_ok("critic", critic_bundle)
+        _require_component_ok(
+            "critic",
+            critic_bundle,
+            partial_manifest=manifest,
+            state_version=int(current_state.get("state_version") or 0),
+        )
         manifest.critic_run_path = _artifact_path(critic_bundle)
 
     manifest.status = "completed"

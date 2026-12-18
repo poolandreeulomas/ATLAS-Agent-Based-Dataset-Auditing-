@@ -278,3 +278,182 @@ def test_semantic_extraction_allows_empty_or_weak_signal_related_region_ids():
     assert bad_report["ok"] is False
     assert any(err["field"] == "unresolved_tensions[1].related_region_ids" for err in bad_report["errors"])
     assert any(err["field"] == "unresolved_tensions[1].evidence_refs" for err in bad_report["errors"])
+
+
+def test_batch_prior_facts_does_not_force_premature_final_synthesis_on_step1(tmp_path: Path):
+    """Softened BATCH_PRIOR_FACTS must NOT force final_synthesis on step 1 when local tool_events is empty."""
+    dataset_path = _write_fixture(tmp_path)
+    store = BatchEvidenceStore()
+    refs = _runtime_refs(dataset_path, max_steps=6)
+
+    task = {
+        "task_id": "w_prior_1",
+        "hypothesis_id": "h1",
+        "task_scope": "Check dataset duplication.",
+        "allowed_actions": ["duplication_verification"],
+        "local_context_refs": ["e1"],
+        "stop_conditions": ["Verify duplication ratio."],
+    }
+    w1_calls = iter(
+        [
+            json.dumps(
+                {
+                    "decision": "action",
+                    "reasoning": "Run duplication verification.",
+                    "actions": [{"action_class": "duplication_verification", "context_ref": "e1"}],
+                }
+            ),
+            json.dumps(
+                {
+                    "decision": "finish",
+                    "reasoning": "Done.",
+                    "worker_result": {
+                        "task_id": "w_prior_1",
+                        "hypothesis_id": "h1",
+                        "status": "completed",
+                        "findings": ["Duplication verified."],
+                        "evidence_refs": ["w_prior_1_step_01"],
+                        "contradictions": [],
+                        "limitations": [],
+                    },
+                }
+            ),
+        ]
+    )
+    b1 = run_worker(
+        task,
+        refs,
+        batch_id="b_soft",
+        round_id="round-001",
+        llm_callable=lambda p: next(w1_calls),
+        log_dir=str(tmp_path / "w_prior_1"),
+        step_protocol="adaptive",
+        batch_evidence_store=store,
+    )
+    assert b1["validation_report"]["ok"] is True
+
+    # Second worker has the exact same single allowed_action already covered in BATCH_PRIOR_FACTS.
+    # Step 1 must still be initial_plan_and_acquire (not forced final_synthesis) and prompt must use advisory wording.
+    task2 = dict(task, task_id="w_prior_2")
+    w2_calls = iter(
+        [
+            json.dumps(
+                {
+                    "decision": "action",
+                    "reasoning": "Inspect duplication locally despite cached hint.",
+                    "actions": [{"action_class": "duplication_verification", "context_ref": "e1"}],
+                }
+            ),
+            json.dumps(
+                {
+                    "decision": "finish",
+                    "reasoning": "Finished.",
+                    "worker_result": {
+                        "task_id": "w_prior_2",
+                        "hypothesis_id": "h1",
+                        "status": "completed",
+                        "findings": ["Duplication confirmed via cache."],
+                        "evidence_refs": ["w_prior_2_step_01"],
+                        "contradictions": [],
+                        "limitations": [],
+                    },
+                }
+            ),
+        ]
+    )
+    b2 = run_worker(
+        task2,
+        refs,
+        batch_id="b_soft",
+        round_id="round-001",
+        llm_callable=lambda p: next(w2_calls),
+        log_dir=str(tmp_path / "w_prior_2"),
+        step_protocol="adaptive",
+        batch_evidence_store=store,
+    )
+    assert b2["validation_report"]["ok"] is True
+    assert b2["prompt_snapshots"][0]["step_mode"] == "initial_plan_and_acquire"
+    assert "DO NOT re-execute" not in b2["prompt_snapshots"][0]["prompt_text"]
+    assert "optional cached hints" in b2["prompt_snapshots"][0]["prompt_text"]
+
+
+def test_same_worker_duplicate_warns_deduplicates_and_forces_final_synthesis(tmp_path: Path):
+    """Run 134 regression: repeated same-worker duplicates warn/dedup first, then transition to forced final_synthesis instead of aborting."""
+    dataset_path = _write_fixture(tmp_path)
+    refs = _runtime_refs(dataset_path, max_steps=6)
+    refs["dataset_handles"]["semantic_substrate"]["compressed_regions"][0]["feature_scope"]["features"] = [
+        "src_bytes",
+        "dst_port",
+    ]
+    task = {
+        "task_id": "w_dup",
+        "hypothesis_id": "h3",
+        "task_scope": "Inspect src_bytes and dst_port distributions.",
+        "allowed_actions": ["distribution_verification", "shortcut_verification"],
+        "local_context_refs": ["e1"],
+        "stop_conditions": ["Verify distribution."],
+    }
+    calls = iter(
+        [
+            # Step 1: intra-step duplicate of distribution_verification(src_bytes) -> warned & deduplicated to 1 execution
+            json.dumps(
+                {
+                    "decision": "action",
+                    "reasoning": "Check src_bytes.",
+                    "actions": [
+                        {"action_class": "distribution_verification", "context_ref": "e1", "feature_name": "src_bytes"},
+                        {"action_class": "distribution_verification", "context_ref": "e1", "feature_name": "src_bytes"},
+                    ],
+                }
+            ),
+            # Step 2: first all-prior duplicate -> warned & skipped (no extra tool execution)
+            json.dumps(
+                {
+                    "decision": "action",
+                    "reasoning": "Re-check src_bytes.",
+                    "actions": [
+                        {"action_class": "distribution_verification", "context_ref": "e1", "feature_name": "src_bytes"},
+                    ],
+                }
+            ),
+            # Step 3: second consecutive all-prior duplicate -> rejected (invalid_step) -> triggers forced final_synthesis
+            json.dumps(
+                {
+                    "decision": "action",
+                    "reasoning": "Re-check src_bytes again.",
+                    "actions": [
+                        {"action_class": "distribution_verification", "context_ref": "e1", "feature_name": "src_bytes"},
+                    ],
+                }
+            ),
+            # Step 4: forced final_synthesis recovery succeeds
+            json.dumps(
+                {
+                    "decision": "finish",
+                    "reasoning": "Synthesizing from collected evidence.",
+                    "worker_result": {
+                        "task_id": "w_dup",
+                        "hypothesis_id": "h3",
+                        "status": "partial",
+                        "findings": ["src_bytes distribution was measured in step 1."],
+                        "evidence_refs": ["w_dup_step_01"],
+                        "contradictions": [],
+                        "limitations": ["Repeated duplicate action triggered early synthesis."],
+                    },
+                }
+            ),
+        ]
+    )
+    bundle = run_worker(
+        task,
+        refs,
+        batch_id="b_dup",
+        round_id="round-001",
+        llm_callable=lambda p: next(calls),
+        log_dir=str(tmp_path / "w_dup"),
+        step_protocol="adaptive",
+    )
+    assert bundle["component_run"]["status"] == "ok"
+    assert bundle["component_run"]["result_committed"] is True
+    assert len(bundle["tool_events"]) == 1
+    assert any(ev.get("retry_kind") == "forced_final_synthesis" for ev in bundle["retry_events"])

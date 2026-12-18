@@ -69,6 +69,7 @@ def run_semantic_extraction(
     log_dir: str | None = None,
     replay_of: str | None = None,
     caller_mode: str = "cli",
+    max_retries: int = 1,
 ) -> dict[str, Any]:
     normalized_overview = dict(overview_summary_min or {})
     normalized_partition_context = normalize_partition_context(
@@ -85,6 +86,7 @@ def run_semantic_extraction(
     prompt_text = ""
     raw_response_text = ""
     parsed_output: dict[str, Any] = {}
+    retry_count = 0
     parse_validation: dict[str, Any] = _report_error(
         "raw_response", "Model response was not produced.")
     output_validation: dict[str, Any] = _report_error(
@@ -98,26 +100,52 @@ def run_semantic_extraction(
             projected_evidence=projected_evidence,
             normalized_partition_context=normalized_partition_context,
         )
-        try:
-            callable_to_use = llm_callable or _build_openai_semantic_extraction_callable(
-                model_name,
-                temperature,
-            )
-            raw_response_text = str(callable_to_use(prompt_text) or "")
-            parsed_output = parse_semantic_extraction_response(
-                raw_response_text)
-            parse_validation = {"ok": True, "errors": [], "warnings": []}
-            output_validation = validate_semantic_substrate(
-                parsed_output,
-                valid_evidence_ids=valid_evidence_ids,
-            )
-        except ValueError as exc:
-            parse_validation = _report_error("raw_response", str(exc))
-            validation_result("semantic_extraction",
-                              parse_validation, batch_id=batch_id)
-        except Exception as exc:  # pragma: no cover - defensive runtime guard
-            parse_validation = _report_error("runtime", str(exc))
-            exception("semantic_extraction", exc, batch_id=batch_id)
+        bounded_retries = max(0, int(max_retries or 0))
+        feedback_lines: list[str] = []
+        callable_to_use = llm_callable or _build_openai_semantic_extraction_callable(
+            model_name,
+            temperature,
+        )
+        for attempt_idx in range(bounded_retries + 1):
+            attempt_prompt = prompt_text
+            if attempt_idx > 0 and feedback_lines:
+                feedback_block = "\n".join(f"- {line}" for line in feedback_lines)
+                attempt_prompt = (
+                    f"{prompt_text}\n\n"
+                    f"VALIDATION FEEDBACK (attempt {attempt_idx} failed — fix every issue below and return valid JSON matching the exact schema):\n"
+                    f"{feedback_block}"
+                )
+            try:
+                raw_response_text = str(callable_to_use(attempt_prompt) or "")
+                parsed_output = parse_semantic_extraction_response(
+                    raw_response_text)
+                parse_validation = {"ok": True, "errors": [], "warnings": []}
+                output_validation = validate_semantic_substrate(
+                    parsed_output,
+                    valid_evidence_ids=valid_evidence_ids,
+                )
+                if output_validation["ok"]:
+                    break
+                if attempt_idx < bounded_retries:
+                    feedback_lines = [
+                        f"{err.get('field', 'semantic_substrate')}: {err.get('message', '')}"
+                        for err in (output_validation.get("errors") or [])
+                        if isinstance(err, dict)
+                    ]
+                    retry_count += 1
+                    continue
+            except ValueError as exc:
+                parse_validation = _report_error("raw_response", str(exc))
+                validation_result("semantic_extraction",
+                                  parse_validation, batch_id=batch_id)
+                if attempt_idx < bounded_retries:
+                    feedback_lines = [f"raw_response: {exc}"]
+                    retry_count += 1
+                    continue
+            except Exception as exc:  # pragma: no cover - defensive runtime guard
+                parse_validation = _report_error("runtime", str(exc))
+                exception("semantic_extraction", exc, batch_id=batch_id)
+                break
 
     duration_ms = round((perf_counter() - start_time) * 1000.0, 3)
     validation_report = {
@@ -148,6 +176,7 @@ def run_semantic_extraction(
         "weak_signal_count": len(parsed_output.get("preserved_weak_signals", [])),
         "contradiction_count": len(parsed_output.get("contradictions", [])),
         "tension_count": len(parsed_output.get("unresolved_tensions", [])),
+        "retry_count": retry_count,
         "fresh_execution": replay_of is None,
         "replay_of": replay_of,
         "caller_mode": caller_mode,

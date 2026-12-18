@@ -554,7 +554,7 @@ def build_adaptive_worker_prompt(
     if prior_facts:
         sections.extend([
             "",
-            "BATCH_PRIOR_FACTS (already verified earlier in this batch — DO NOT re-execute these exact checks; you MAY cite their [call_id] directly in worker_result.evidence_refs):",
+            "BATCH_PRIOR_FACTS (optional cached hints verified earlier in this batch — you may cite their [call_id] directly in worker_result.evidence_refs to save steps, or re-run any check if you want full/fresh detail; repeated checks are served from cache automatically):",
             *prior_facts,
         ])
 
@@ -575,7 +575,7 @@ def build_adaptive_worker_prompt(
             "STEP_INSTRUCTIONS (INITIAL PLAN + FIRST ACQUISITION):",
             "1. In `reasoning`, briefly state your priority targets, key uncertainties, and why these initial actions best reduce uncertainty.",
             "2. Return decision='action' with 1-4 non-redundant actions targeting unique (action_class, feature_name, related_feature_name) regardless of context_ref.",
-            "3. Never repeat any check already listed in BATCH_PRIOR_FACTS. Omit related_feature_name unless checking a feature pair (or passing up to 6 conditioning features for conditional_contribution_verification). For subgroup_stratification_verification, feature_name is the STRATIFYING feature (e.g. Destination Port, state) and optional related_feature_name is the TARGET tested inside each stratum — never swap them.",
+            "3. BATCH_PRIOR_FACTS entries are optional hints — prefer untried checks to avoid redundant work, or re-run a prior check if you need full detail (cached hits return immediately). Omit related_feature_name unless checking a feature pair (or passing up to 6 conditioning features for conditional_contribution_verification). For subgroup_stratification_verification, feature_name is the STRATIFYING feature (e.g. Destination Port, state) and optional related_feature_name is the TARGET tested inside each stratum — never swap them.",
             "",
             "OUTPUT CONTRACT:",
             _render_action_contract(),
@@ -587,7 +587,7 @@ def build_adaptive_worker_prompt(
             "1. In `reasoning`, interpret what changed from the latest VERIFIED_FACTS_TABLE, what gaps remain, and whether stop_conditions are now answered.",
             "2. Choose decision='action' if untried, non-redundant checks in remaining_novel_actions meaningfully reduce uncertainty (you may follow up to 2 discovered partner features).",
             "3. Choose decision='finish' early as soon as stop_conditions are satisfied or no high-value untried checks remain. When finishing, map each stop_condition in `reasoning` to satisfied (<call_id>) or unobservable.",
-            "4. Never repeat any canonical (action_class, feature_name, related_feature_name) already in VERIFIED_FACTS_TABLE or BATCH_PRIOR_FACTS, and never emit duplicate actions in the same step. For subgroup_stratification_verification, keep the grouping variable in feature_name and the target inside related_feature_name (do not swap them across steps).",
+            "4. Prefer untried canonical (action_class, feature_name, related_feature_name) actions over repeating VERIFIED_FACTS_TABLE, and avoid duplicate actions in the same step (BATCH_PRIOR_FACTS may be cited directly or re-run if you need full detail). For subgroup_stratification_verification, keep the grouping variable in feature_name and the target inside related_feature_name (do not swap them across steps).",
             "",
             "IF decision='action':",
             _render_action_contract(),

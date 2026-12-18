@@ -185,3 +185,30 @@ def test_validate_semantic_substrate_rejects_planning_language():
 
     assert report["ok"] is True
     assert any("Semantic language flag detected" in warning["message"] for warning in report["warnings"])
+
+
+def test_run_semantic_extraction_retries_once_with_validator_feedback_and_succeeds(tmp_path: Path):
+    bad_payload = _build_valid_response_payload()
+    bad_payload["compressed_regions"][0]["evidence_refs"] = ["nonexistent-ev"]
+    good_payload = _build_valid_response_payload()
+
+    seen_prompts: list[str] = []
+    responses = iter([json.dumps(bad_payload), json.dumps(good_payload)])
+
+    def _call(prompt_text: str) -> str:
+        seen_prompts.append(prompt_text)
+        return next(responses)
+
+    bundle = run_semantic_extraction(
+        _build_overview_summary_min(),
+        _build_partition_context(),
+        llm_callable=_call,
+        model_name="gpt-4.1-mini",
+        log_dir=str(tmp_path),
+        max_retries=1,
+    )
+    assert bundle["component_run"]["status"] == "ok"
+    assert bundle["validation_report"]["ok"] is True
+    assert bundle["runtime_metrics"]["retry_count"] == 1
+    assert len(seen_prompts) == 2
+    assert "VALIDATION FEEDBACK" in seen_prompts[1]

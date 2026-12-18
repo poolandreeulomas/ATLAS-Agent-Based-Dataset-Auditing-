@@ -30,7 +30,7 @@ from atlas.runtime.partition.context_builder import (
     build_phase3a_batch_id,
 )
 from atlas.runtime.partition.contracts import SCHEMA_VERSION
-from atlas.runtime.partition.ledger import BatchLedger, FinalizationRecord
+from atlas.runtime.partition.ledger import BatchLedger, FinalizationRecord, RoundManifest
 from atlas.runtime.partition.round_executor import execute_round
 from atlas.runtime.partition.runtime_artifacts import (
     build_phase3a_runtime_artifact_paths,
@@ -729,6 +729,9 @@ def run_phase3a_batch(
             "warnings": list(warnings),
             "errors": list(errors),
             "round_count": len(ledger.round_manifests),
+            "partial_round_manifest_ids": [
+                m.round_id for m in ledger.round_manifests if m.status == "failed"
+            ],
             "final_state_version": final_state_version,
         }
         run_manifest = {
@@ -952,6 +955,10 @@ def run_phase3a_batch(
             "replay_metadata": replay_metadata,
         }
     except Exception as exc:  # noqa: BLE001
+        partial_manifest = getattr(exc, "partial_round_manifest", None)
+        if isinstance(partial_manifest, RoundManifest):
+            if not any(m.round_id == partial_manifest.round_id for m in ledger.round_manifests):
+                ledger.round_manifests.append(partial_manifest)
         error_payload = {
             "type": type(exc).__name__,
             "message": str(exc),
@@ -1034,6 +1041,9 @@ def run_phase3a_batch(
             "warnings": list(warnings),
             "errors": list(errors),
             "round_count": len(ledger.round_manifests),
+            "partial_round_manifest_ids": [
+                m.round_id for m in ledger.round_manifests if m.status == "failed"
+            ],
             "final_state_version": final_state_version,
             "error": error_payload,
         }

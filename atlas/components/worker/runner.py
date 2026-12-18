@@ -342,8 +342,17 @@ def run_worker(
             allowed_action_list = list(raw_worker_task.get("allowed_actions") or [])
             allowed_action_set = set(allowed_action_list)
             use_adaptive = step_protocol == "adaptive"
+            forced_synthesis_attempted = False
+            force_final_synthesis_next = False
+            consecutive_duplicate_only_steps = 0
 
-            for step_index in range(1, max_steps + 1):
+            step_index = 0
+            while True:
+                step_index += 1
+                is_forced_recovery = force_final_synthesis_next
+                force_final_synthesis_next = False
+                if not is_forced_recovery and step_index > max_steps:
+                    break
                 steps_used = step_index
                 attempt_index = 0
                 repair_note: str | None = None
@@ -377,15 +386,31 @@ def run_worker(
                     allowed_actions=allowed_action_list,
                     scoped_features=scoped_features,
                     executed_signatures=executed_signatures,
-                    batch_prior_signatures=batch_prior_signatures,
+                    batch_prior_signatures=set(),
                 )
                 has_evidence = bool(tool_events) or bool(batch_prior_call_ids)
 
-                if use_adaptive:
+                if is_forced_recovery:
+                    step_mode = "final_synthesis"
+                    allowed_decisions = {"finish"}
+                    known_refs_sorted = sorted(
+                        {
+                            str(event.get("call_id", "")).strip()
+                            for event in tool_events
+                            if str(event.get("call_id", "")).strip()
+                        }
+                        | set(batch_prior_call_ids)
+                    )
+                    repair_note = (
+                        "Previous step could not execute additional actions. "
+                        "Return decision='finish' now summarizing only the evidence already collected. "
+                        f"Valid evidence_refs you may cite: {known_refs_sorted}."
+                    )
+                elif use_adaptive:
                     if step_index >= max_steps:
                         step_mode = "final_synthesis"
                         allowed_decisions = {"finish"}
-                    elif remaining_novel == 0 and has_evidence:
+                    elif remaining_novel == 0 and bool(tool_events):
                         step_mode = "final_synthesis"
                         allowed_decisions = {"finish"}
                     elif step_index == 1:
@@ -498,6 +523,8 @@ def run_worker(
                         batch_prior_signatures=batch_prior_signatures if use_adaptive else None,
                         has_acquired_evidence=has_evidence,
                         remaining_novel_actions=remaining_novel if use_adaptive else None,
+                        allow_intra_step_duplicate_warning=True,
+                        reject_prior_duplicates=consecutive_duplicate_only_steps >= 1,
                     )
                     step_actions = [dict(item) for item in (
                         parsed_step.get("actions") or []) if isinstance(item, dict)]
@@ -572,13 +599,37 @@ def run_worker(
                         repair_reason = ""
                         needs_repair = False
                         discovered_features = _collect_discovered_partner_features(tool_events, max_count=2)
-                        for action_index, action_payload in enumerate(step_actions, start=1):
+                        deduped_actions: list[dict[str, Any]] = []
+                        seen_step_sigs: set[tuple[str, str, str]] = set()
+                        skipped_prior_count = 0
+                        for action_payload in step_actions:
+                            sig = canonical_action_signature(
+                                str(action_payload.get("action_class") or "").strip(),
+                                str(action_payload.get("feature_name") or "").strip() or None,
+                                str(action_payload.get("related_feature_name") or "").strip() or None,
+                            )
+                            if sig in seen_step_sigs:
+                                continue
+                            seen_step_sigs.add(sig)
+                            if use_adaptive and sig in executed_signatures:
+                                skipped_prior_count += 1
+                                continue
+                            deduped_actions.append(action_payload)
+                        if not deduped_actions and skipped_prior_count > 0:
+                            consecutive_duplicate_only_steps += 1
+                            if batch_evidence_store is not None:
+                                batch_evidence_store.record_redundant_prevented(skipped_prior_count)
+                            termination_cause = "action_window_completed"
+                            break
+                        if deduped_actions:
+                            consecutive_duplicate_only_steps = 0
+                        for action_index, action_payload in enumerate(deduped_actions, start=1):
                             tool_event = execute_worker_action(
                                 action_payload,
                                 task_id=task_id,
                                 step_index=step_index,
                                 action_index=action_index,
-                                action_count=len(step_actions),
+                                action_count=len(deduped_actions),
                                 action_tool_map=action_map_validation["action_tool_map"],
                                 capability_records=capability_records,
                                 runtime_dataset=runtime_dataset,
@@ -764,7 +815,21 @@ def run_worker(
 
                 if final_result_ready:
                     break
-                if termination_cause in {"parse_failure", "invalid_step", "invalid_result"}:
+                if termination_cause in {"parse_failure", "invalid_step"}:
+                    if has_evidence and not forced_synthesis_attempted and step_mode != "final_synthesis":
+                        forced_synthesis_attempted = True
+                        force_final_synthesis_next = True
+                        retry_events.append(
+                            {
+                                "step_index": step_index,
+                                "attempt_index": attempt_index,
+                                "reason": f"Transitioning to forced final_synthesis after {termination_cause} with {len(tool_events)} local tool event(s).",
+                                "retry_kind": "forced_final_synthesis",
+                            }
+                        )
+                        continue
+                    break
+                if termination_cause == "invalid_result":
                     break
             if not worker_result and termination_cause in {"step_completed", "action_window_completed", "reasoning_step_completed"}:
                 termination_cause = "budget_exhausted"

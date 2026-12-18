@@ -266,7 +266,11 @@ def generate_markdown_report(report: FinalDatasetReport) -> str:
         lines.append(f"- **Source File:** {bs.source_file}")
         lines.append(f"- **Total Findings:** {bs.total_findings}")
         if bs.key_themes:
-            lines.append(f"- **Key Themes:** {', '.join(bs.key_themes)}")
+            lines.append("- **Key Themes:**")
+            for theme in bs.key_themes:
+                cleaned = str(theme).strip()
+                if cleaned:
+                    lines.append(f"  - {cleaned}")
         lines.append(bs.summary)
         lines.append("")
 
@@ -479,6 +483,10 @@ def run_dataset_merger(
 
         # Step 6: Parse response into FinalDatasetReport
         parsed_report = parse_merge_response(raw_response)
+        # Always stamp the authoritative runtime UTC timestamp (never trust LLM-hallucinated dates)
+        parsed_report.metadata.generated_at = timestamp
+        if not parsed_report.metadata.batch_sources and batch_files:
+            parsed_report.metadata.batch_sources = [Path(fp).name for fp in batch_files]
         artifacts.parsed_report = parsed_report
 
         # Step 7: Save report

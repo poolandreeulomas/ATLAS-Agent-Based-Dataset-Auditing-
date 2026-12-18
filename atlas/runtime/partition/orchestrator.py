@@ -242,6 +242,7 @@ def run_phase3a_batch(
     caller_mode: str = "phase3a_runtime",
     llm_callables: ComponentCallableMap | None = None,
     component_model_names: dict[str, str] | None = None,
+    batch_context_note: str | None = None,
 ) -> dict[str, Any]:
     normalized_dataset_path = Path(dataset_path)
     if not normalized_dataset_path.is_file():
@@ -433,6 +434,10 @@ def run_phase3a_batch(
         else:
             semantic_inputs = build_initial_semantic_inputs(
                 normalized_dataset_path, normalized_batch_id)
+        if batch_context_note and isinstance(semantic_inputs.get("partition_context"), dict):
+            warnings_list = list(semantic_inputs["partition_context"].get("epistemic_warnings") or [])
+            warnings_list.insert(0, str(batch_context_note).strip())
+            semantic_inputs["partition_context"]["epistemic_warnings"] = warnings_list
         semantic_bundle = run_semantic_extraction(
             semantic_inputs["overview_summary_min"],
             semantic_inputs["partition_context"],

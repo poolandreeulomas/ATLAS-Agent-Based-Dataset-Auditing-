@@ -155,8 +155,8 @@ class AnalyzeDatasetScreen(AtlasScreen):
             ActionItem(
                 "run_full_dataset",
                 "2",
-                "Run Full Dataset",
-                "Orchestrate sequential audits across all partitions of a dataset.",
+                "Full Dataset Audits",
+                "Run grouped datasets (CICIDS2017, UNSW-NB15), auto-batch large files, or inspect global reports.",
                 tag="RUN",
             ),
             None,
@@ -173,6 +173,22 @@ class AnalyzeDatasetScreen(AtlasScreen):
                 "V",
                 "View Saved Partition Audits",
                 "Browse historical partition audits, hypotheses, traces & reports.",
+                tag="READ-ONLY",
+            ),
+            None,
+            ActionItem(
+                "review_latest_dataset",
+                "D",
+                "Review Latest Dataset Audit",
+                "Open the most recent full dataset report, coverage & partition drill-down.",
+                tag="READ-ONLY",
+            ),
+            None,
+            ActionItem(
+                "view_saved_datasets",
+                "G",
+                "View Saved Dataset Audits",
+                "Browse historical multi-partition dataset audits in runs/dataset_audits/.",
                 tag="READ-ONLY",
             ),
         ]
@@ -216,8 +232,7 @@ class AnalyzeDatasetScreen(AtlasScreen):
         if action_id == "run_partition":
             self.atlas_app.push_screen("run_partition")
         elif action_id == "run_full_dataset":
-            self.atlas_app.run_in_classic_terminal("_dataset_runtime_menu")
-            self.refresh_view()
+            self.atlas_app.open_dataset_hub()
         elif action_id == "review_latest":
             from pathlib import Path
             from atlas.runtime.partition.runtime_artifacts import list_phase3a_runtime_run_dirs
@@ -234,6 +249,16 @@ class AnalyzeDatasetScreen(AtlasScreen):
                 self.notify("No saved partition audits found yet.", severity="warning")
         elif action_id == "view_saved":
             self.atlas_app.open_saved_runs()
+        elif action_id == "review_latest_dataset":
+            from atlas.runtime.dataset.runtime_artifacts import list_dataset_run_dirs
+
+            runs = list_dataset_run_dirs(limit=1)
+            if runs:
+                self.atlas_app.open_dataset_inspector(runs[0])
+            else:
+                self.notify("No saved dataset audits found yet.", severity="warning")
+        elif action_id == "view_saved_datasets":
+            self.atlas_app.open_saved_dataset_runs()
 
 
 class RunPartitionScreen(AtlasScreen):

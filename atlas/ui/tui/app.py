@@ -280,6 +280,54 @@ class AtlasTuiApp(App["str | None"]):
 
         self.push_screen(RunInspectorScreen(run_dir=run_dir, initial_view=initial_view))
 
+    def open_dataset_hub(self) -> None:
+        """Push the native Full Dataset Audits hub (grouped datasets & saved reports)."""
+        from atlas.ui.tui.screens.dataset import DatasetHubScreen
+
+        self.push_screen(DatasetHubScreen())
+
+    def open_live_dataset_run(
+        self,
+        *,
+        dataset_name: str,
+        source_paths: list[Path],
+        dataset_config: Any = None,
+        batching_config: Any = None,
+        enable_batching: bool = False,
+        max_rounds: int = 3,
+        enable_critic: bool = True,
+        max_batches: int | None = None,
+        early_stop_patience: int | None = None,
+    ) -> None:
+        """Push the native Live Dataset Execution screen."""
+        from atlas.ui.tui.screens.dataset import LiveDatasetRunScreen
+
+        self.push_screen(
+            LiveDatasetRunScreen(
+                dataset_name=dataset_name,
+                source_paths=source_paths,
+                dataset_config=dataset_config,
+                batching_config=batching_config,
+                enable_batching=enable_batching,
+                max_rounds=max_rounds,
+                enable_critic=enable_critic,
+                max_batches=max_batches,
+                early_stop_patience=early_stop_patience,
+            )
+        )
+
+    def open_saved_dataset_runs(self, *, log_dir: Path | None = None) -> None:
+        """Push the Saved Dataset Audits browser."""
+        from atlas.ui.tui.screens.dataset import SavedDatasetRunsScreen
+
+        self.push_screen(SavedDatasetRunsScreen(log_dir=log_dir))
+
+    def open_dataset_inspector(self, run_dir: Path, *, initial_node: str = "global:overview") -> None:
+        """Push the two-pane Global & Partition Dataset Inspector."""
+        from atlas.ui.tui.screens.dataset import DatasetInspectorScreen
+
+        self.push_screen(DatasetInspectorScreen(run_dir=run_dir, initial_node=initial_node))
+
     def run_in_classic_terminal(self, method_name: str, *args: Any, **kwargs: Any) -> Any:
         """Temporarily suspend Textual to invoke a classic NidsAgentCli flow safely."""
         try:
@@ -298,7 +346,15 @@ class AtlasTuiApp(App["str | None"]):
             return str(name)
         if cls_name == "PaperHubScreen":
             return "paper"
-        if cls_name in {"SavedRunsScreen", "RunInspectorScreen", "LiveRunScreen"}:
+        if cls_name in {
+            "SavedRunsScreen",
+            "RunInspectorScreen",
+            "LiveRunScreen",
+            "DatasetHubScreen",
+            "LiveDatasetRunScreen",
+            "SavedDatasetRunsScreen",
+            "DatasetInspectorScreen",
+        }:
             return "phase3a_runtime"
         if cls_name == "HelpScreen":
             return "more_about"
@@ -309,7 +365,7 @@ class AtlasTuiApp(App["str | None"]):
         screen = self.screen
         if isinstance(screen, ModalScreen):
             return
-        if screen.__class__.__name__ == "LiveRunScreen" and getattr(screen, "_state", "") == "running":
+        if screen.__class__.__name__ in {"LiveRunScreen", "LiveDatasetRunScreen"} and getattr(screen, "_state", "") == "running":
             self.notify("Wait for the active run to finish before switching UIs.", severity="warning")
             return
         target = self._resolve_classic_target_screen()

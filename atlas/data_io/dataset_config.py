@@ -37,6 +37,9 @@ class DatasetConfig:
         "Multi-class labels: 'BENIGN' for normal traffic and specific attack names "
         "for malicious traffic."
     )
+    # Optional path to a frozen global categorical codebook JSON produced by
+    # streaming profiling so staged batches share identical integer encodings.
+    global_codebooks_path: str | None = None
 
 
 DEFAULT_DATASET_CONFIG = DatasetConfig()
@@ -213,6 +216,29 @@ def infer_dataset_config(dataset_path: str | Path) -> DatasetConfig:
                 )
                 _INFERRED_CUSTOM_CACHE[cache_key] = inferred
                 return inferred
+        except Exception:
+            pass
+
+    elif path.is_file() and path.suffix.lower() == ".parquet":
+        try:
+            from atlas.data_io.loader import is_parquet_available, read_tabular_file
+
+            if is_parquet_available():
+                sample = read_tabular_file(path, nrows=500)
+                sample.columns = [c.strip() if isinstance(c, str) else c for c in sample.columns]
+                for candidate in ("Label", "label", "class", "Class", "target", "Target", "attack_cat"):
+                    if candidate in sample.columns:
+                        vc = sample[candidate].dropna().astype(str).str.strip().value_counts()
+                        if not vc.empty:
+                            top_normal = next(
+                                (lbl for lbl in vc.index if lbl.lower() in {"benign", "normal", "0", "false"}),
+                                str(vc.index[0]),
+                            )
+                            return create_custom_dataset_config(
+                                file_path=path,
+                                label_column=candidate,
+                                normal_labels=[top_normal],
+                            )
         except Exception:
             pass
 

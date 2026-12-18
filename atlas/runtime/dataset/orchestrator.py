@@ -83,6 +83,16 @@ def run_full_dataset(
     ],
     run_dataset_merger: Callable[[dict[str, Any]], dict[str, Any]],
     log_dir: str | Path | None = None,
+    early_stop_patience: int | None = None,
+    early_stop_families_only: bool = True,
+    min_batches_before_stop: int = 2,
+    required_labels: set[str] | None = None,
+    batch_labels_map: dict[str, set[str]] | None = None,
+    total_batches_staged: int | None = None,
+    batch_manifest_path: str | None = None,
+    global_profile_path: str | None = None,
+    run_id: str | None = None,
+    on_partition_event: Callable[[str, str, dict[str, Any]], None] | None = None,
 ) -> DatasetRuntimeArtifacts:
     """Execute the full dataset pipeline across partitions.
 
@@ -115,13 +125,16 @@ def run_full_dataset(
         DatasetRuntimeArtifacts with full run trace.
     """
     started_at = datetime.now(UTC)
-    run_id = f"dataset_run_{started_at.strftime('%Y%m%d_%H%M%S')}"
+    run_id = run_id or f"dataset_run_{started_at.strftime('%Y%m%d_%H%M%S')}"
 
     artifacts = DatasetRuntimeArtifacts(
         run_id=run_id,
         dataset_name=dataset_name,
         started_at=started_at,
         total_partitions=len(partitions),
+        total_batches_staged=total_batches_staged,
+        batch_manifest_path=batch_manifest_path,
+        global_profile_path=global_profile_path,
     )
 
     # Step 1: Build stateful context
@@ -131,7 +144,11 @@ def run_full_dataset(
         max_retries=max_retries,
     )
 
-    # Step 2: Execute each partition (with retry)
+    # Step 2: Execute each partition (with retry and optional early-stop saturation)
+    covered_labels: set[str] = set()
+    completed_memories: list[dict[str, Any]] = []
+    stopped_by_saturation = False
+
     while True:
         partition_name = ctx.get_next_partition_to_run()
         if partition_name is None:
@@ -147,6 +164,17 @@ def run_full_dataset(
             mode,
             ctx.partition_results[partition_name].attempt_count,
         )
+        if on_partition_event is not None:
+            on_partition_event(
+                "start",
+                partition_name,
+                {
+                    "mode": mode,
+                    "attempt": ctx.partition_results[partition_name].attempt_count,
+                    "completed": len(ctx.completed_partitions),
+                    "total": len(partitions),
+                },
+            )
 
         try:
             result = run_single_batch(partition_name)
@@ -155,7 +183,52 @@ def run_full_dataset(
                 ctx.complete_partition(partition_name)
                 artifacts.partition_results.append(result)
                 artifacts.completed_partitions += 1
+                if batch_labels_map and partition_name in batch_labels_map:
+                    covered_labels |= set(batch_labels_map[partition_name])
+                if isinstance(result.partition_memory, dict):
+                    completed_memories.append(result.partition_memory)
                 logger.info("Partition %s completed successfully", partition_name)
+                if on_partition_event is not None:
+                    on_partition_event(
+                        "completed",
+                        partition_name,
+                        {
+                            "completed": len(ctx.completed_partitions),
+                            "total": len(partitions),
+                            "duration_seconds": result.duration_seconds,
+                            "findings_count": len(
+                                (result.partition_memory or {}).get("major_findings") or []
+                            ) if isinstance(result.partition_memory, dict) else 0,
+                        },
+                    )
+                if early_stop_patience is not None and early_stop_patience > 0 and completed_memories:
+                    from atlas.data_io.batching.selector import BatchScheduler
+
+                    should_stop, novelty_curve = BatchScheduler.should_stop_early(
+                        completed_memories,
+                        covered_labels=covered_labels,
+                        required_labels=required_labels,
+                        patience=int(early_stop_patience),
+                        min_batches=int(min_batches_before_stop),
+                        families_only=bool(early_stop_families_only),
+                    )
+                    artifacts.novelty_curve = novelty_curve
+                    if should_stop and ctx.get_next_partition_to_run() is not None:
+                        stopped_by_saturation = True
+                        logger.info(
+                            "Early stopping dataset run %s due to discovery saturation "
+                            "(patience=%d, novelty_curve=%s)",
+                            run_id,
+                            early_stop_patience,
+                            novelty_curve,
+                        )
+                        if on_partition_event is not None:
+                            on_partition_event(
+                                "saturation_stop",
+                                partition_name,
+                                {"novelty_curve": novelty_curve},
+                            )
+                        break
             else:
                 # Execution returned but not successful
                 ctx.fail_partition(partition_name)
@@ -163,6 +236,12 @@ def run_full_dataset(
                     ctx, partition_name, result.error_message
                 )
                 artifacts.partition_results.append(result)
+                if on_partition_event is not None:
+                    on_partition_event(
+                        "failed",
+                        partition_name,
+                        {"error": result.error_message or "Execution failed"},
+                    )
 
         except Exception as exc:
             error_msg = str(exc)
@@ -173,6 +252,19 @@ def run_full_dataset(
             _handle_failure(
                 ctx, partition_name, error_msg
             )
+            if on_partition_event is not None:
+                on_partition_event(
+                    "failed",
+                    partition_name,
+                    {"error": error_msg},
+                )
+
+    if stopped_by_saturation:
+        artifacts.stop_reason = "saturation"
+    elif total_batches_staged is not None and len(partitions) < int(total_batches_staged):
+        artifacts.stop_reason = "budget_reached"
+    else:
+        artifacts.stop_reason = "all_completed"
 
     # Step 3: Update partition counts from final context state
     artifacts.completed_partitions = len(ctx.completed_partitions)

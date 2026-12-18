@@ -49,33 +49,101 @@ def _manifest_string_value(manifest: object, key: str) -> str:
 
 
 def build_critic_guidance_context(previous_round_manifest: object | None) -> dict[str, Any]:
+    from atlas.components.critic.contracts import CRITICAL_ONLY_TARGET_MODULES
+
     critic_run_path = _manifest_string_value(
         previous_round_manifest, "critic_run_path")
     previous_round_id = _manifest_string_value(
         previous_round_manifest, "round_id")
+    empty_payload: dict[str, Any] = {
+        "source_round_id": previous_round_id,
+        "source_critic_run_path": critic_run_path,
+        "mode": "",
+        "round_verdict": "",
+        "observations": [],
+        "directives": [],
+        "runtime_directives": [],
+        "per_module": {},
+    }
     if not critic_run_path:
-        return {
-            "source_round_id": previous_round_id,
-            "source_critic_run_path": "",
-            "observations": [],
-            "per_module": {},
-        }
+        empty_payload["source_critic_run_path"] = ""
+        return empty_payload
 
     try:
         bundle = load_critic_bundle(Path(critic_run_path).parent)
     except Exception:
-        return {
-            "source_round_id": previous_round_id,
-            "source_critic_run_path": critic_run_path,
-            "observations": [],
-            "per_module": {},
-        }
+        return empty_payload
 
-    critic_observations = dict(bundle.get("critic_observations", {}) or {}).get(
-        "critic_observations", [])
+    payload = dict(bundle.get("critic_observations", {}) or {})
+    mode = _string_value(payload.get("mode"))
+    round_verdict = _string_value(payload.get("round_verdict"))
+    raw_directives = payload.get("directives") if isinstance(payload.get("directives"), list) else []
+    critic_observations = payload.get("critic_observations") if isinstance(payload.get("critic_observations"), list) else []
+
     observations: list[dict[str, Any]] = []
+    directives: list[dict[str, Any]] = []
+    runtime_directives: list[dict[str, Any]] = []
     per_module: dict[str, dict[str, Any]] = {}
-    for item in critic_observations if isinstance(critic_observations, list) else []:
+
+    def _bucket(module_name: str) -> dict[str, Any]:
+        return per_module.setdefault(
+            module_name,
+            {
+                "target_module": module_name,
+                "source_round_id": previous_round_id,
+                "source_critic_run_path": critic_run_path,
+                "observations": [],
+                "directives": [],
+                "active_directives": [],
+                "filtered_out_directives": [],
+                "prompt_snippets": [],
+            },
+        )
+
+    if raw_directives:
+        for idx, item in enumerate(raw_directives, start=1):
+            if not isinstance(item, dict):
+                continue
+            target_module = _string_value(item.get("target_module"))
+            instruction = _string_value(item.get("instruction"))
+            if not target_module or not instruction:
+                continue
+            priority = _string_value(item.get("priority")) or "medium"
+            normalized_directive = {
+                "directive_id": _string_value(item.get("directive_id")) or f"dir_{idx:03d}",
+                "target_module": target_module,
+                "action": _string_value(item.get("action")),
+                "priority": priority,
+                "hypothesis_ids": _string_list(item.get("hypothesis_ids")),
+                "tool_names": _string_list(item.get("tool_names")),
+                "feature_names": _string_list(item.get("feature_names")),
+                "cited_refs": _string_list(item.get("cited_refs")),
+                "rationale": _string_value(item.get("rationale")),
+                "instruction": instruction,
+            }
+            directives.append(normalized_directive)
+            if target_module == "runtime":
+                runtime_directives.append(normalized_directive)
+                continue
+            module_bucket = _bucket(target_module)
+            module_bucket["directives"].append(normalized_directive)
+            # Planner & Router are only affected by critical (high-priority) directives.
+            is_active = (
+                priority == "high"
+                if target_module in CRITICAL_ONLY_TARGET_MODULES
+                else True
+            )
+            if is_active:
+                module_bucket["active_directives"].append(normalized_directive)
+                snippet = (
+                    f"[{normalized_directive['directive_id']}|{priority.upper()}|{normalized_directive['action']}] "
+                    f"{instruction}"
+                )
+                module_bucket["prompt_snippets"].append(snippet)
+            else:
+                module_bucket["filtered_out_directives"].append(normalized_directive)
+
+    for item in critic_observations:
         if not isinstance(item, dict):
             continue
         target_module = _string_value(item.get("target_module"))
@@ -92,23 +160,19 @@ def build_critic_guidance_context(previous_round_manifest: object | None) -> dic
             "prompt_snippet": prompt_snippet,
         }
         observations.append(normalized_observation)
-        module_bucket = per_module.setdefault(
-            target_module,
-            {
-                "target_module": target_module,
-                "source_round_id": previous_round_id,
-                "source_critic_run_path": critic_run_path,
-                "observations": [],
-                "prompt_snippets": [],
-            },
-        )
-        module_bucket["observations"].append(normalized_observation)
-        module_bucket["prompt_snippets"].append(prompt_snippet)
+        if not raw_directives:
+            module_bucket = _bucket(target_module)
+            module_bucket["observations"].append(normalized_observation)
+            module_bucket["prompt_snippets"].append(prompt_snippet)
 
     return {
         "source_round_id": previous_round_id,
         "source_critic_run_path": critic_run_path,
+        "mode": mode,
+        "round_verdict": round_verdict,
         "observations": observations,
+        "directives": directives,
+        "runtime_directives": runtime_directives,
         "per_module": per_module,
     }
 

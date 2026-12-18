@@ -81,6 +81,7 @@ def build_critic_artifact_paths(
         "process_signal_summary_path": run_dir / "process_signal_summary.json",
         "rendered_prompt_path": run_dir / "rendered_prompt.txt",
         "raw_response_path": run_dir / "raw_response.txt",
+        "critic_dossier_path": run_dir / "critic_dossier.json",
         "critic_observations_path": run_dir / "critic_observations.json",
         "validation_report_path": run_dir / "validation_report.json",
         "runtime_metrics_path": run_dir / "runtime_metrics.json",
@@ -110,6 +111,7 @@ def save_critic_artifacts(
     validation_report: dict[str, Any],
     runtime_metrics: dict[str, Any],
     replay_metadata: dict[str, Any],
+    critic_dossier: dict[str, Any] | None = None,
 ) -> dict[str, str]:
     write_json(artifact_paths["critic_input_bundle_path"], critic_input_min)
     write_json(
@@ -139,6 +141,7 @@ def save_critic_artifacts(
     )
     _write_text(artifact_paths["rendered_prompt_path"], rendered_prompt)
     _write_text(artifact_paths["raw_response_path"], raw_response)
+    write_json(artifact_paths["critic_dossier_path"], critic_dossier or {})
     write_json(artifact_paths["critic_observations_path"],
                critic_observations_payload)
     write_json(artifact_paths["validation_report_path"], validation_report)
@@ -212,6 +215,7 @@ def load_critic_bundle(run_dir: str | Path) -> dict[str, Any]:
     process_signal_summary_path = _artifact_path("process_signal_summary_path")
     rendered_prompt_path = _artifact_path("rendered_prompt_path")
     raw_response_path = _artifact_path("raw_response_path")
+    critic_dossier_path = _artifact_path("critic_dossier_path")
     validation_report_path = _artifact_path("validation_report_path")
     runtime_metrics_path = _artifact_path("runtime_metrics_path")
     replay_metadata_path = _artifact_path("replay_metadata_path")
@@ -231,6 +235,7 @@ def load_critic_bundle(run_dir: str | Path) -> dict[str, Any]:
         "process_signal_summary": _load_json_or_empty(process_signal_summary_path),
         "rendered_prompt": rendered_prompt_path.read_text(encoding="utf-8") if rendered_prompt_path.is_file() else "",
         "raw_response": raw_response_path.read_text(encoding="utf-8") if raw_response_path.is_file() else "",
+        "critic_dossier": _load_json_or_empty(critic_dossier_path),
         "critic_observations": critic_observations,
         "validation_report": _load_json_or_empty(validation_report_path),
         "runtime_metrics": _load_json_or_empty(runtime_metrics_path),

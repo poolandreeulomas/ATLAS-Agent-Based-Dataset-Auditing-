@@ -427,6 +427,7 @@ ActionList > .option-list--separator {
     layout: horizontal;
     margin-bottom: 1;
     width: 1fr;
+    scrollbar-size: 0 0;
 }
 
 .toolbar-row Button {

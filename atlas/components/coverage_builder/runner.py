@@ -38,6 +38,10 @@ def run_coverage_builder(
     dataset_id: str,
     *,
     log_dir: str | None = None,
+    global_profile_summary: dict[str, Any] | None = None,
+    batches_total: int | None = None,
+    stop_reason: str | None = None,
+    novelty_curve: list[int] | None = None,
 ) -> dict[str, Any]:
     """Build a Dataset Memory from a list of Partition Memory run directories.
 
@@ -99,6 +103,10 @@ def run_coverage_builder(
         dataset_memory = build_dataset_memory(
             partition_memories,
             partitions_available=total,
+            global_profile_summary=global_profile_summary,
+            batches_total=batches_total,
+            stop_reason=stop_reason,
+            novelty_curve=novelty_curve,
         )
         status = "ok"
     except Exception as exc:

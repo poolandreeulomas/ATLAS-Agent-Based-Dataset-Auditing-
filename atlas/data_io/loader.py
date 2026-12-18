@@ -4,6 +4,8 @@ Loads CSV/TSV files, validates label column, removes ignored columns,
 and returns a cleaned dataframe with valid numeric features.
 """
 
+import importlib.util
+import json
 from pathlib import Path
 from typing import Any
 
@@ -32,9 +34,75 @@ def _is_temporal_column(col_name: str, series: pd.Series) -> pd.Series | None:
     return None
 
 
+def is_parquet_available() -> bool:
+    """Return True when the optional `pyarrow` dependency is installed."""
+    return importlib.util.find_spec("pyarrow") is not None
+
+
+def read_tabular_file(
+    file_path: str | Path,
+    *,
+    delimiter: str | None = None,
+    nrows: int | None = None,
+    low_memory: bool = True,
+) -> pd.DataFrame:
+    """Read a CSV/TSV/Parquet file into a DataFrame."""
+    path = Path(file_path)
+    if path.suffix.lower() == ".parquet":
+        if not is_parquet_available():
+            raise ImportError(
+                "Reading Parquet files requires the optional 'pyarrow' package. "
+                "Install it with: pip install pyarrow"
+            )
+        if nrows is not None:
+            import pyarrow.parquet as pq
+
+            pf = pq.ParquetFile(path)
+            frames: list[pd.DataFrame] = []
+            remaining = int(nrows)
+            for batch in pf.iter_batches(batch_size=max(1, min(remaining, 100_000))):
+                df_part = batch.to_pandas()
+                if len(df_part) >= remaining:
+                    frames.append(df_part.iloc[:remaining])
+                    break
+                frames.append(df_part)
+                remaining -= len(df_part)
+            return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+        return pd.read_parquet(path)
+
+    sep = _resolve_delimiter(path, delimiter)
+    return pd.read_csv(path, sep=sep, nrows=nrows, low_memory=low_memory)
+
+
+def load_global_codebooks(
+    codebooks_path: str | Path | None,
+) -> tuple[dict[str, dict[str, int]], dict[str, str]]:
+    """Load frozen global categorical codebooks and min_timestamps if configured."""
+    if not codebooks_path:
+        return {}, {}
+    path = Path(codebooks_path)
+    if not path.is_file():
+        return {}, {}
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    raw_cb = payload.get("codebooks") or {}
+    codebooks: dict[str, dict[str, int]] = {
+        str(col): {str(k): int(v) for k, v in mapping.items()}
+        for col, mapping in raw_cb.items()
+        if isinstance(mapping, dict)
+    }
+    raw_ts = payload.get("min_timestamps") or {}
+    min_timestamps: dict[str, str] = {
+        str(col): str(val) for col, val in raw_ts.items() if val
+    }
+    return codebooks, min_timestamps
+
+
 def _encode_non_numeric_columns(
     df: pd.DataFrame,
     config: DatasetConfig,
+    *,
+    precomputed_codebooks: dict[str, dict[str, int]] | None = None,
+    precomputed_min_timestamps: dict[str, str] | None = None,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Encode non-numeric feature columns (timestamps, IPs, categoricals) deterministically.
 
@@ -62,27 +130,43 @@ def _encode_non_numeric_columns(
 
         parsed_dt = _is_temporal_column(str(col), series)
         if parsed_dt is not None:
-            min_ts = parsed_dt.min()
+            pre_ts = (precomputed_min_timestamps or {}).get(str(col))
+            min_ts = pd.to_datetime(pre_ts) if pre_ts else parsed_dt.min()
             encoded_df[col] = (parsed_dt - min_ts).dt.total_seconds()
             encoding_meta[col] = {
                 "encoding": "relative_epoch_seconds",
                 "min_timestamp": str(min_ts),
+                "global_reference": bool(pre_ts),
             }
             continue
 
         normalized = series.fillna("__MISSING__").astype(str).str.strip()
         counts = normalized.value_counts(dropna=False)
-        ordered_categories = sorted(
-            counts.index.tolist(),
-            key=lambda cat: (-int(counts[cat]), str(cat)),
-        )
-        mapping = {cat: idx for idx, cat in enumerate(ordered_categories)}
+        pre_map = (precomputed_codebooks or {}).get(str(col))
+        if pre_map:
+            mapping = dict(pre_map)
+            next_code = (max(mapping.values()) + 1) if mapping else 0
+            unseen = sorted(
+                (str(cat) for cat in counts.index.tolist() if str(cat) not in mapping),
+                key=lambda cat: (-int(counts[cat]), cat),
+            )
+            for cat in unseen:
+                mapping[cat] = next_code
+                next_code += 1
+        else:
+            ordered_categories = sorted(
+                counts.index.tolist(),
+                key=lambda cat: (-int(counts[cat]), str(cat)),
+            )
+            mapping = {cat: idx for idx, cat in enumerate(ordered_categories)}
         encoded_df[col] = normalized.map(mapping).astype("int64")
-        codebooks[str(col)] = {str(k): int(v) for k, v in list(mapping.items())[:50]}
-        inverse_codebooks[str(col)] = {str(int(v)): str(k) for k, v in list(mapping.items())[:50]}
+        sorted_items = sorted(mapping.items(), key=lambda kv: kv[1])
+        codebooks[str(col)] = {str(k): int(v) for k, v in sorted_items[:50]}
+        inverse_codebooks[str(col)] = {str(int(v)): str(k) for k, v in sorted_items[:50]}
         encoding_meta[str(col)] = {
             "encoding": "frequency_rank_int",
             "unique_categories": len(mapping),
+            "global_codebook": bool(pre_map),
         }
 
     return encoded_df, {
@@ -153,7 +237,7 @@ def load_dataset(file_path: str | Path, config: DatasetConfig) -> tuple[pd.DataF
     4. Return cleaned dataframe and numeric feature names.
     """
     delimiter = _resolve_delimiter(file_path, config.delimiter)
-    df = pd.read_csv(file_path, sep=delimiter)
+    df = read_tabular_file(file_path, delimiter=delimiter)
 
     df = _normalize_columns(df, config)
 
@@ -181,6 +265,7 @@ def load_dataset(file_path: str | Path, config: DatasetConfig) -> tuple[pd.DataF
         non_numeric_policy=config.non_numeric_policy,
         strip_column_names=config.strip_column_names,
         delimiter=config.delimiter,
+        global_codebooks_path=config.global_codebooks_path,
     )
 
     validate_label_column(df.columns.tolist(), effective_config.label_column)
@@ -198,7 +283,13 @@ def load_dataset(file_path: str | Path, config: DatasetConfig) -> tuple[pd.DataF
         cleaned_df.attrs["auxiliary_columns"] = auxiliary_columns
 
     if effective_config.non_numeric_policy == "encode_metadata":
-        cleaned_df, meta_info = _encode_non_numeric_columns(cleaned_df, effective_config)
+        pre_cb, pre_ts = load_global_codebooks(effective_config.global_codebooks_path)
+        cleaned_df, meta_info = _encode_non_numeric_columns(
+            cleaned_df,
+            effective_config,
+            precomputed_codebooks=pre_cb or None,
+            precomputed_min_timestamps=pre_ts or None,
+        )
         cleaned_df.attrs["categorical_codebooks"] = meta_info["categorical_codebooks"]
         cleaned_df.attrs["categorical_inverse_codebooks"] = meta_info["categorical_inverse_codebooks"]
         cleaned_df.attrs["encoded_metadata_columns"] = meta_info["encoded_metadata_columns"]

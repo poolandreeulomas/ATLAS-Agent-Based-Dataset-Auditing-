@@ -2439,77 +2439,185 @@ class NidsAgentCli:
         return self._view_dataset_runtime_runs_menu()
 
     def _run_full_dataset_flow(self) -> str:
-        """Run full dataset pipeline across all partitions."""
+        """Run full dataset pipeline across pre-partitioned files or an auto-batched large file."""
         available = self._get_available_dataset_paths()
         if not available:
             self._show_error("No dataset partitions are available.")
             return "dataset_runtime"
         self._clear_screen()
-        print("Select dataset partition:")
+        print("Select dataset file or partition set:")
         for i, p in enumerate(available, 1):
             marker = "  <current>" if p.name == self.session_config.dataset_name else ""
-            print(f"[{i}] {p.name}{marker}")
-        print("[A] All partitions")
+            size_mb = p.stat().st_size / (1024 * 1024) if p.is_file() else 0.0
+            print(f"[{i}] {p.name} ({size_mb:.1f} MB){marker}")
+        print("[A] All partitions (pre-partitioned dataset)")
         print("[B] Back")
         valid = {str(i) for i in range(1, len(available) + 1)} | {"A", "B"}
         choice = self._read_menu_choice(valid)
         if choice == "B":
             return "dataset_runtime"
-        if choice == "A":
-            partitions = [str(p) for p in available]
-        else:
-            partitions = [str(available[int(choice) - 1])]
-        dataset_name = self._get_selected_dataset_label()
-        from atlas.runtime.dataset.orchestrator import run_full_dataset
-        from atlas.runtime.dataset.runtime_artifacts import SinglePartitionResult
-        from atlas.runtime.partition.orchestrator import run_phase3a_batch
-        from atlas.batch import build_phase3a_llm_callables, main as run_main
 
-        def run_single_batch(partition_name: str) -> SinglePartitionResult:
+        from atlas.data_io.batching import BatchingConfig, profile_dataset_streaming
+        from atlas.data_io.dataset_config import infer_dataset_config
+        from atlas.data_io.loader import is_parquet_available
+        from atlas.runtime.dataset.pipeline import run_adaptive_dataset_audit
+
+        dataset_name = self._get_selected_dataset_label()
+        batching_config = BatchingConfig()
+        precomputed_profile = None
+        enable_batching = False
+        max_batches: int | None = None
+        early_stop_patience: int | None = None
+
+        if choice == "A":
+            source_paths: list[Path] = list(available)
+        else:
+            selected_path = available[int(choice) - 1]
+            source_paths = [selected_path]
+            dataset_name = selected_path.stem
+
+            # Run Capa 0 streaming profile (0 LLM calls) to inspect scale & recommend strategy
+            print(f"\nProfiling '{selected_path.name}' in streaming (0 LLM calls)...")
             try:
-                batch_result = run_phase3a_batch(
-                    Path(DATA_DIR) / partition_name,
-                    model_name=self.session_config.model_name,
-                    max_rounds=1,
-                    execution_mode="full_batch",
-                    enable_critic=False,
-                    caller_mode="cli",
-                    llm_callables=build_phase3a_llm_callables(
-                        self.session_config.model_name, 0.0, {}
-                    ),
-                )
-                return SinglePartitionResult(
-                    partition_name=partition_name,
-                    status="completed",
-                    batch_report=str(batch_result.get(
-                        "artifact_paths", {}).get("report_path", "")),
+                inferred_cfg = infer_dataset_config(selected_path)
+                precomputed_profile = profile_dataset_streaming(
+                    selected_path, inferred_cfg, config=batching_config
                 )
             except Exception as exc:
-                return SinglePartitionResult(
-                    partition_name=partition_name,
-                    status="failed",
-                    error_message=str(exc),
+                self._show_error(f"Dataset profiling failed: {exc}")
+                return "dataset_runtime"
+
+            size_mb = precomputed_profile.file_size_bytes / (1024 * 1024)
+            dup_tag = "exact" if precomputed_profile.duplication_exact else "sampled"
+            print("\n--- Global Streaming Profile ---")
+            print(f"Rows:               {precomputed_profile.total_rows:,} ({size_mb:.1f} MB)")
+            print(
+                f"Balance:            {precomputed_profile.normal_count:,} normal vs. "
+                f"{precomputed_profile.attack_count:,} attack "
+                f"({len(precomputed_profile.stratify_counts)} classes)"
+            )
+            if precomputed_profile.inverted_imbalance:
+                print("WARNING:            Inverted imbalance detected (normal traffic < 5%).")
+            if precomputed_profile.rare_classes:
+                rare_preview = ", ".join(precomputed_profile.rare_classes[:6])
+                suffix = "..." if len(precomputed_profile.rare_classes) > 6 else ""
+                print(f"Rare classes:       {rare_preview}{suffix}")
+            print(
+                f"Global duplicates:  {precomputed_profile.global_duplicate_rows:,} "
+                f"({precomputed_profile.global_duplicate_rate * 100:.2f}%, {dup_tag}; "
+                f"cross-chunk: {precomputed_profile.cross_chunk_duplicate_rate * 100:.2f}%)"
+            )
+            print(f"Constant columns:   {len(precomputed_profile.global_constant_columns)}")
+            print(
+                f"Recommended mode:   {precomputed_profile.recommended_strategy} "
+                f"— {precomputed_profile.recommendation_reason}"
+            )
+            print("--------------------------------")
+
+            needs_split = precomputed_profile.total_rows > batching_config.min_rows_to_split
+            if needs_split:
+                print("\nThis dataset exceeds the default single-partition threshold (250,000 rows).")
+                print("[1] Auto-batch & audit adaptively (recommended)")
+                print("[2] Run as a single partition anyway")
+                print("[B] Back")
+                split_choice = self._read_menu_choice({"1", "2", "B"})
+            else:
+                print("\n[1] Run as a single partition (default)")
+                print("[2] Force batch splitting anyway")
+                print("[B] Back")
+                raw_sc = self._read_menu_choice({"1", "2", "B"})
+                split_choice = "2" if raw_sc == "1" else ("1" if raw_sc == "2" else "B")
+
+            if split_choice == "B":
+                return "dataset_runtime"
+            enable_batching = split_choice == "1"
+
+            if enable_batching:
+                print("\nSelect partitioning strategy:")
+                print(f"[A] Auto (recommended: {precomputed_profile.recommended_strategy})")
+                print("[1] Sequential (contiguous blocks — preserves order & drift)")
+                print("[2] By class (each attack vs. normal reference pool)")
+                print("[3] Stratified (balanced proportions + rare-class spotlight)")
+                strat_choice = self._read_menu_choice({"A", "1", "2", "3"})
+                strategy = {
+                    "A": "auto",
+                    "1": "sequential",
+                    "2": "by_class",
+                    "3": "stratified",
+                }[strat_choice]
+
+                raw_rows = input("Max rows per batch [200000]: ").strip()
+                max_rows = int(raw_rows) if raw_rows.isdigit() and int(raw_rows) > 0 else 200_000
+
+                raw_k = input("Max batches to audit K (or 'all') [5]: ").strip().lower()
+                if raw_k == "all":
+                    max_batches = None
+                elif raw_k.isdigit() and int(raw_k) > 0:
+                    max_batches = int(raw_k)
+                else:
+                    max_batches = 5
+
+                raw_pat = input("Early-stop saturation patience (0 to disable) [2]: ").strip()
+                if raw_pat.isdigit():
+                    early_stop_patience = int(raw_pat) if int(raw_pat) > 0 else None
+                else:
+                    early_stop_patience = 2
+
+                pq_ok = is_parquet_available()
+                pq_label = "available" if pq_ok else "requires `pip install pyarrow`"
+                print(f"\nStaging format: [1] CSV (default)   [2] Parquet ({pq_label})")
+                fmt_choice = self._read_menu_choice({"1", "2"})
+                if fmt_choice == "2" and not pq_ok:
+                    self._show_error(
+                        "Parquet requires 'pyarrow' (`pip install pyarrow`). Falling back to CSV."
+                    )
+                    output_format = "csv"
+                else:
+                    output_format = "parquet" if fmt_choice == "2" else "csv"
+
+                batching_config = BatchingConfig(
+                    max_rows_per_batch=max_rows,
+                    min_rows_to_split=1,  # User explicitly enabled batching
+                    strategy=strategy,
+                    output_format=output_format,
                 )
 
-        def cov_builder_callable(memories: list[dict], total: int) -> dict:
-            from atlas.components.coverage_builder.runner import run_coverage_builder as rcb
-            return rcb([], dataset_name)
+        def _on_event(event: str, pid: str, info: dict) -> None:
+            if event == "start":
+                print(
+                    f"\n[{info.get('completed', 0) + 1}/{info.get('total', '?')}] "
+                    f"Auditing '{pid}' (mode={info.get('mode')}, attempt={info.get('attempt')})..."
+                )
+            elif event == "completed":
+                print(f"    ✓ Completed '{pid}'.")
+            elif event == "saturation_stop":
+                print(
+                    f"    ⚡ Early stop: discovery saturation reached "
+                    f"(novelty_curve={info.get('novelty_curve')})."
+                )
 
-        def merger_callable(dataset_memory: dict) -> dict:
-            from atlas.components.reporting.runner import run_dataset_merger as rdm
-            return {"final_dataset_report": dataset_memory}
+        max_rounds = int(getattr(self.session_config, "max_rounds", 3) or 3)
+        enable_critic = bool(getattr(self.session_config, "enable_critic", True))
         try:
-            artifacts = run_full_dataset(
-                partitions,
+            artifacts = run_adaptive_dataset_audit(
+                source_paths,
                 dataset_name=dataset_name,
+                batching_config=batching_config,
+                precomputed_profile=precomputed_profile,
+                enable_batching=enable_batching,
+                max_batches=max_batches,
+                early_stop_patience=early_stop_patience,
                 max_retries=1,
-                run_single_batch=run_single_batch,
-                run_coverage_builder=cov_builder_callable,
-                run_dataset_merger=merger_callable,
+                model_name=self.session_config.model_name,
+                max_rounds=max_rounds,
+                enable_critic=enable_critic,
+                caller_mode="cli",
+                on_partition_event=_on_event,
             )
         except Exception as exc:
             self._show_error(f"Full dataset run failed: {exc}")
             return "dataset_runtime"
+
         self._last_dataset_runtime_run = DatasetRunContext(
             run_id=artifacts.run_id,
             dataset_name=artifacts.dataset_name,
@@ -2524,8 +2632,15 @@ class NidsAgentCli:
             final_dataset_report=artifacts.final_dataset_report,
             error_message=artifacts.error_message,
         )
+        stop_note = f" | stop_reason={artifacts.stop_reason}" if artifacts.stop_reason else ""
+        staged_note = (
+            f" (of {artifacts.total_batches_staged} staged)"
+            if artifacts.total_batches_staged
+            else ""
+        )
         self._show_info(
-            f"Dataset run completed: {artifacts.completed_partitions}/{artifacts.total_partitions} partitions succeeded"
+            f"Dataset run completed: {artifacts.completed_partitions}/{artifacts.total_partitions} "
+            f"batches succeeded{staged_note}{stop_note}"
         )
         return "dataset_runtime"
 

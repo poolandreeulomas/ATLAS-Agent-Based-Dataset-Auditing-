@@ -48,6 +48,8 @@ class BatchEvidenceStore:
         self._redundant_actions_prevented = 0
         self._worker_early_finishes = 0
         self._prompt_chars: dict[str, list[int]] = {}
+        self._tool_access_counts: dict[str, int] = {}
+        self._feature_access_counts: dict[str, int] = {}
 
     def get(
         self,
@@ -61,6 +63,12 @@ class BatchEvidenceStore:
             if entry is None:
                 return None
             self._cache_hits += 1
+            tname = str(entry.get("tool_name") or tool_name or "").strip()
+            if tname:
+                self._tool_access_counts[tname] = self._tool_access_counts.get(tname, 0) + 1
+            fname = str(entry.get("feature_name") or feature_name or "").strip()
+            if fname and fname != "__dataset__":
+                self._feature_access_counts[fname] = self._feature_access_counts.get(fname, 0) + 1
             return deepcopy(entry)
 
     def put(
@@ -100,6 +108,12 @@ class BatchEvidenceStore:
         with self._lock:
             if key not in self._entries:
                 self._entries[key] = entry
+            tname = str(tool_name or "").strip()
+            if tname:
+                self._tool_access_counts[tname] = self._tool_access_counts.get(tname, 0) + 1
+            fname = str(feature_name or "").strip()
+            if fname and fname != "__dataset__":
+                self._feature_access_counts[fname] = self._feature_access_counts.get(fname, 0) + 1
 
     def record_prompt_chars(self, component: str, char_count: int) -> None:
         with self._lock:
@@ -347,4 +361,51 @@ class BatchEvidenceStore:
                 "redundant_actions_prevented": self._redundant_actions_prevented,
                 "worker_early_finishes": self._worker_early_finishes,
                 "prompt_chars_by_component": prompt_stats,
+            }
+
+    def known_call_ids(self) -> set[str]:
+        """Return all verified origin_call_ids recorded in this batch store."""
+        with self._lock:
+            return {
+                str(entry.get("origin_call_id") or "").strip()
+                for entry in self._entries.values()
+                if str(entry.get("origin_call_id") or "").strip()
+            }
+
+    def cumulative_coverage_summary(self) -> dict[str, Any]:
+        """Return cumulative, uneditorialized tool and feature coverage across the batch."""
+        dataset_level_tools = ("duplication_analysis", "row_order_leakage_analysis")
+        with self._lock:
+            unique_by_tool: dict[str, int] = {}
+            touched_features: set[str] = set()
+            dataset_tools_run: list[str] = []
+            for entry in self._entries.values():
+                tname = str(entry.get("tool_name") or "").strip()
+                if tname:
+                    unique_by_tool[tname] = unique_by_tool.get(tname, 0) + 1
+                    if tname in dataset_level_tools and tname not in dataset_tools_run:
+                        dataset_tools_run.append(tname)
+                fname = str(entry.get("feature_name") or "").strip()
+                if fname and fname != "__dataset__":
+                    touched_features.add(fname)
+                rfname = str(entry.get("related_feature_name") or "").strip()
+                if rfname and rfname != "__dataset__":
+                    for part in rfname.split(","):
+                        cleaned = part.strip()
+                        if cleaned and cleaned != "__dataset__":
+                            touched_features.add(cleaned)
+            return {
+                "unique_stored_facts": len(self._entries),
+                "unique_counts_by_tool": dict(sorted(unique_by_tool.items())),
+                "tool_counts_by_name": dict(sorted(self._tool_access_counts.items())),
+                "feature_counts_by_name": dict(
+                    sorted(self._feature_access_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+                ),
+                "touched_features": sorted(touched_features),
+                "touched_feature_count": len(touched_features),
+                "dataset_tools_status": {
+                    name: (name in dataset_tools_run) for name in dataset_level_tools
+                },
+                "cache_hits": self._cache_hits,
+                "redundant_actions_prevented": self._redundant_actions_prevented,
             }

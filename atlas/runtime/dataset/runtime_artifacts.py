@@ -26,7 +26,10 @@ class SinglePartitionResult:
     status: str
     final_state: Optional[Any] = None
     batch_report: Optional[str] = None
+    partition_run_dir: Optional[str] = None
     partition_memory: Optional[dict] = None
+    partition_memory_run_dir: Optional[str] = None
+    report_markdown_path: Optional[str] = None
     duration_seconds: float = 0.0
     attempt_count: int = 1
     is_retry: bool = False
@@ -50,6 +53,13 @@ class DatasetRuntimeArtifacts:
     final_dataset_report: Optional[dict] = None
     overall_status: str = "pending"
     error_message: Optional[str] = None
+    batch_manifest_path: Optional[str] = None
+    global_profile_path: Optional[str] = None
+    total_batches_staged: Optional[int] = None
+    stop_reason: Optional[str] = None
+    novelty_curve: list[int] = field(default_factory=list)
+    coverage_file_path: Optional[str] = None
+    final_report_output_dir: Optional[str] = None
 
 
 def _write_text(path: Path, value: str) -> None:
@@ -114,12 +124,22 @@ def save_dataset_run_record(
         "skipped_partitions": artifacts.skipped_partitions,
         "overall_status": artifacts.overall_status,
         "error_message": artifacts.error_message,
+        "batch_manifest_path": artifacts.batch_manifest_path,
+        "global_profile_path": artifacts.global_profile_path,
+        "total_batches_staged": artifacts.total_batches_staged,
+        "stop_reason": artifacts.stop_reason,
+        "novelty_curve": list(artifacts.novelty_curve or []),
+        "coverage_file_path": artifacts.coverage_file_path,
+        "final_report_output_dir": artifacts.final_report_output_dir,
         "partition_results": [
             {
                 "partition_name": r.partition_name,
                 "status": r.status,
                 "batch_report": r.batch_report,
+                "partition_run_dir": r.partition_run_dir,
                 "partition_memory": r.partition_memory,
+                "partition_memory_run_dir": r.partition_memory_run_dir,
+                "report_markdown_path": r.report_markdown_path,
                 "duration_seconds": r.duration_seconds,
                 "attempt_count": r.attempt_count,
                 "is_retry": r.is_retry,
@@ -170,7 +190,10 @@ def load_dataset_run_record(run_path: Path) -> DatasetRuntimeArtifacts:
             partition_name=r.get("partition_name", ""),
             status=r.get("status", "unknown"),
             batch_report=r.get("batch_report"),
+            partition_run_dir=r.get("partition_run_dir"),
             partition_memory=r.get("partition_memory"),
+            partition_memory_run_dir=r.get("partition_memory_run_dir"),
+            report_markdown_path=r.get("report_markdown_path"),
             duration_seconds=r.get("duration_seconds", 0.0),
             attempt_count=r.get("attempt_count", 1),
             is_retry=r.get("is_retry", False),
@@ -193,4 +216,29 @@ def load_dataset_run_record(run_path: Path) -> DatasetRuntimeArtifacts:
         final_dataset_report=raw.get("final_dataset_report"),
         overall_status=raw.get("overall_status", "unknown"),
         error_message=raw.get("error_message"),
+        batch_manifest_path=raw.get("batch_manifest_path"),
+        global_profile_path=raw.get("global_profile_path"),
+        total_batches_staged=raw.get("total_batches_staged"),
+        stop_reason=raw.get("stop_reason"),
+        novelty_curve=list(raw.get("novelty_curve") or []),
+        coverage_file_path=raw.get("coverage_file_path"),
+        final_report_output_dir=raw.get("final_report_output_dir"),
     )
+
+
+def list_dataset_run_dirs(
+    *,
+    log_dir: str | Path | None = None,
+    limit: int = 50,
+) -> list[Path]:
+    """Return persisted dataset run directories sorted newest-first."""
+    base = Path(log_dir) if log_dir else DEFAULT_DATASET_RUNS_DIR
+    if not base.is_dir():
+        return []
+    candidates = [
+        p
+        for p in base.iterdir()
+        if p.is_dir() and (p / "dataset_run_record.json").is_file()
+    ]
+    candidates.sort(key=lambda p: (p.stat().st_mtime_ns, p.name), reverse=True)
+    return candidates[: max(1, int(limit))] if limit else candidates

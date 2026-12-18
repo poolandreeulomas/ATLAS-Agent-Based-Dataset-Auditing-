@@ -26,7 +26,11 @@ from scipy.spatial.distance import jensenshannon
 from scipy.stats import entropy
 
 from atlas.data_io.dataset_config import DatasetConfig, infer_dataset_config
-from atlas.data_io.loader import _encode_non_numeric_columns
+from atlas.data_io.loader import (
+    _encode_non_numeric_columns,
+    load_global_codebooks,
+    read_tabular_file,
+)
 from atlas.data_io.feature_index import (
     build_compact_feature_index,
     detect_feature_redundancy,
@@ -350,7 +354,7 @@ def analyze_partition(
     suffix = Path(file_path).suffix.lower()
     sep = cfg.delimiter or ("\t" if suffix in {".tsv", ".tab"} else ",")
 
-    df = pd.read_csv(file_path, sep=sep, nrows=max_rows, low_memory=False)
+    df = read_tabular_file(file_path, delimiter=sep, nrows=max_rows, low_memory=False)
     df.columns = df.columns.str.strip()
 
     # Resolve the label column: check config first, then heuristic
@@ -372,7 +376,13 @@ def analyze_partition(
     encoding_meta: dict[str, Any] = {}
     if cfg and cfg.non_numeric_policy == "encode_metadata":
         effective_cfg = dataclass_replace(cfg, label_column=label_col) if cfg.label_column != label_col else cfg
-        df, encoding_meta = _encode_non_numeric_columns(df, effective_cfg)
+        pre_cb, pre_ts = load_global_codebooks(effective_cfg.global_codebooks_path)
+        df, encoding_meta = _encode_non_numeric_columns(
+            df,
+            effective_cfg,
+            precomputed_codebooks=pre_cb or None,
+            precomputed_min_timestamps=pre_ts or None,
+        )
         df.attrs["categorical_codebooks"] = encoding_meta.get("categorical_codebooks", {})
         df.attrs["categorical_inverse_codebooks"] = encoding_meta.get("categorical_inverse_codebooks", {})
         df.attrs["encoded_metadata_columns"] = encoding_meta.get("encoded_metadata_columns", {})

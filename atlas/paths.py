@@ -44,6 +44,11 @@ def get_dataset_runs_dir() -> Path:
     return get_runs_dir() / "dataset_audits"
 
 
+def get_staged_batches_dir() -> Path:
+    """Return the directory storing streamed staged batches for large datasets."""
+    return get_runs_dir() / "staged_batches"
+
+
 def get_component_runs_dir(subdir_name: str) -> Path:
     """Return the directory storing isolated component or tool debug runs."""
     return get_runs_dir() / "components" / subdir_name

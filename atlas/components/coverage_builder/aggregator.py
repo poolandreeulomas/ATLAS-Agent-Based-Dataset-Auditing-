@@ -44,18 +44,29 @@ def _extract_artifact_families(
     partition_memory: dict[str, Any],
 ) -> set[str]:
     """Extract artifact family names from a partition memory."""
+    return set(_extract_artifact_family_impacts(partition_memory).keys())
+
+
+def _extract_artifact_family_impacts(
+    partition_memory: dict[str, Any],
+) -> dict[str, float | None]:
+    """Extract mapping of `family_name -> numeric impact (or None)` from a partition memory."""
     families_raw = partition_memory.get("artifact_families")
+    result: dict[str, float | None] = {}
     if isinstance(families_raw, list):
-        family_names: set[str] = set()
         for entry in families_raw:
             if isinstance(entry, dict):
                 name = entry.get("family")
                 if isinstance(name, str) and name.strip():
-                    family_names.add(name.strip())
+                    key = name.strip()
+                    raw_imp = entry.get("impact")
+                    imp_val: float | None = None
+                    if isinstance(raw_imp, (int, float)) and not isinstance(raw_imp, bool):
+                        imp_val = float(raw_imp)
+                    result[key] = imp_val
             elif isinstance(entry, str) and entry.strip():
-                family_names.add(entry.strip())
-        return family_names
-    return set()
+                result[entry.strip()] = None
+    return result
 
 
 def _extract_finding_names(
@@ -118,6 +129,10 @@ def build_dataset_memory(
     partition_memories: list[dict[str, Any]],
     *,
     partitions_available: int | None = None,
+    global_profile_summary: dict[str, Any] | None = None,
+    batches_total: int | None = None,
+    stop_reason: str | None = None,
+    novelty_curve: list[int] | None = None,
 ) -> dict[str, Any]:
     """Build a Dataset Memory from a list of Partition Memories.
 
@@ -145,21 +160,29 @@ def build_dataset_memory(
     completed = len(successful)
     failed = total - completed
 
-    # --- Artifact Family Coverage ---
+    # --- Artifact Family Coverage (with aggregated numeric impact when available) ---
     all_family_names: set[str] = set()
+    pm_family_impacts: list[dict[str, float | None]] = []
     for pm in successful:
-        all_family_names |= _extract_artifact_families(pm)
+        imp_map = _extract_artifact_family_impacts(pm)
+        pm_family_impacts.append(imp_map)
+        all_family_names |= set(imp_map.keys())
 
     sorted_families = sorted(all_family_names)
-    artifact_family_coverage: list[dict[str, str]] = []
+    artifact_family_coverage: list[dict[str, Any]] = []
     for family in sorted_families:
-        count = sum(
-            1 for pm in successful if family in _extract_artifact_families(pm)
-        )
-        artifact_family_coverage.append({
+        present_maps = [m for m in pm_family_impacts if family in m]
+        count = len(present_maps)
+        impacts = [m[family] for m in present_maps if m[family] is not None]
+        entry: dict[str, Any] = {
             "family": family,
             "coverage": f"{count}/{total}",
-        })
+        }
+        if impacts:
+            entry["mean_impact"] = round(sum(impacts) / len(impacts), 2)
+            entry["max_impact"] = round(max(impacts), 2)
+            entry["impact_scores"] = [round(v, 2) for v in impacts]
+        artifact_family_coverage.append(entry)
 
     # --- Finding Coverage ---
     all_finding_names: set[str] = set()
@@ -186,14 +209,40 @@ def build_dataset_memory(
     all_signals: list[Any] = []
     for pm in successful:
         all_signals.extend(_extract_coverage_signals(pm))
+    if global_profile_summary:
+        all_signals.append({
+            "source": "global_streaming_profile",
+            "total_rows": global_profile_summary.get("total_rows"),
+            "label_counts": global_profile_summary.get("label_counts"),
+            "inverted_imbalance": global_profile_summary.get("inverted_imbalance"),
+            "rare_classes": global_profile_summary.get("rare_classes"),
+            "empty_row_count": global_profile_summary.get("empty_row_count"),
+            "global_duplicate_rows": global_profile_summary.get("global_duplicate_rows"),
+            "global_duplicate_rate": global_profile_summary.get("global_duplicate_rate"),
+            "cross_chunk_duplicate_rows": global_profile_summary.get("cross_chunk_duplicate_rows"),
+            "duplication_exact": global_profile_summary.get("duplication_exact"),
+            "global_constant_columns": global_profile_summary.get("global_constant_columns"),
+            "label_transition_rate": global_profile_summary.get("label_transition_rate"),
+            "mean_chunk_drift": global_profile_summary.get("mean_chunk_drift"),
+            "max_chunk_drift": global_profile_summary.get("max_chunk_drift"),
+        })
     global_signals = _json_deduplicate(all_signals)
 
+    execution_metadata: dict[str, Any] = {
+        "partitions_available": total,
+        "partitions_completed": completed,
+        "partitions_failed": failed,
+    }
+    if batches_total is not None:
+        execution_metadata["batches_total"] = int(batches_total)
+        execution_metadata["batches_audited"] = completed
+    if stop_reason is not None:
+        execution_metadata["stop_reason"] = str(stop_reason)
+    if novelty_curve is not None:
+        execution_metadata["novelty_curve"] = list(novelty_curve)
+
     return {
-        "execution_metadata": {
-            "partitions_available": total,
-            "partitions_completed": completed,
-            "partitions_failed": failed,
-        },
+        "execution_metadata": execution_metadata,
         "artifact_family_coverage": artifact_family_coverage,
         "finding_coverage": finding_coverage,
         "partition_summaries": partition_summaries,

@@ -344,18 +344,107 @@ def resolve_round_report_context(
     # Critic bundle
     critic_bundle = dict(bundles.get("critic_bundle", {}) or {})
     if not critic_bundle and manifest_dict.get("critic_run_path"):
-        critic_bundle = _load_optional_json(manifest_dict["critic_run_path"])
+        try:
+            from atlas.components.critic.runtime_artifacts import load_critic_bundle
+            critic_bundle = load_critic_bundle(Path(str(manifest_dict["critic_run_path"])).parent)
+        except Exception:
+            critic_bundle = _load_optional_json(manifest_dict["critic_run_path"])
 
-    critic_feedback = {}
+    critic_feedback: dict[str, Any] = {}
     if critic_bundle:
-        critic_out = dict(critic_bundle.get("parsed_output") or critic_bundle.get("critic_decision") or {})
-        critic_feedback = {
-            "status": str(dict(critic_bundle.get("component_run", {})).get("status") or "completed"),
-            "critique": _strip_internal_ids(str(critic_out.get("critique") or "")),
-            "strengths": [_strip_internal_ids(s) for s in _string_list(critic_out.get("strengths", []))],
-            "blind_spots": [_strip_internal_ids(b) for b in _string_list(critic_out.get("blind_spots", []))],
-            "next_round_guidance": [_strip_internal_ids(g) for g in _string_list(critic_out.get("next_round_guidance", []))],
-        }
+        obs_payload = dict(
+            critic_bundle.get("critic_observations_payload")
+            or critic_bundle.get("critic_observations")
+            or critic_bundle.get("parsed_output")
+            or critic_bundle.get("critic_decision")
+            or {}
+        )
+        comp_status = str(dict(critic_bundle.get("component_run", {})).get("status") or "completed")
+        mode = str(obs_payload.get("mode") or "").strip()
+        if mode == "inter_round" or "rubric" in obs_payload:
+            directives = [
+                {
+                    "target_module": str(d.get("target_module") or ""),
+                    "action": str(d.get("action") or ""),
+                    "priority": str(d.get("priority") or ""),
+                    "rationale": _strip_internal_ids(str(d.get("rationale") or "")),
+                    "instruction": _strip_internal_ids(str(d.get("instruction") or "")),
+                }
+                for d in (obs_payload.get("directives") or [])
+                if isinstance(d, dict)
+            ]
+            rubric = {
+                str(axis): {
+                    "verdict": str(entry.get("verdict") or ""),
+                    "rationale": _strip_internal_ids(str(entry.get("rationale") or "")),
+                }
+                for axis, entry in (obs_payload.get("rubric") or {}).items()
+                if isinstance(entry, dict)
+            }
+            critic_feedback = {
+                "status": comp_status,
+                "mode": "inter_round",
+                "round_verdict": str(obs_payload.get("round_verdict") or ""),
+                "critique": _strip_internal_ids(str(obs_payload.get("round_verdict_rationale") or "")),
+                "rubric": rubric,
+                "directives": directives,
+                "strengths": [
+                    f"{axis}: {entry['rationale']}"
+                    for axis, entry in rubric.items()
+                    if entry.get("verdict") == "PASS" and entry.get("rationale")
+                ],
+                "blind_spots": [
+                    f"{axis}: {entry['rationale']}"
+                    for axis, entry in rubric.items()
+                    if entry.get("verdict") in {"CONCERN", "FAIL"} and entry.get("rationale")
+                ],
+                "next_round_guidance": [
+                    d["instruction"] for d in directives if d.get("instruction")
+                ],
+            }
+        elif mode == "final_audit":
+            ledger = [
+                item for item in (obs_payload.get("claim_verification_ledger") or [])
+                if isinstance(item, dict)
+            ]
+            critic_feedback = {
+                "status": comp_status,
+                "mode": "final_audit",
+                "overall_audit_verdict": str(obs_payload.get("overall_audit_verdict") or ""),
+                "critique": _strip_internal_ids(str(obs_payload.get("overall_rationale") or "")),
+                "blind_spots": [
+                    _strip_internal_ids(str(b))
+                    for b in (obs_payload.get("unaddressed_blind_spots") or [])
+                    if str(b or "").strip()
+                ],
+                "claim_counts": {
+                    status_key: sum(1 for item in ledger if item.get("status") == status_key)
+                    for status_key in ("VERIFIED", "QUALIFIED", "CONTESTED", "UNSUPPORTED")
+                },
+                "strengths": [],
+                "next_round_guidance": [],
+            }
+        else:
+            raw_obs = [
+                item for item in (obs_payload.get("critic_observations") or [])
+                if isinstance(item, dict)
+            ]
+            critic_feedback = {
+                "status": comp_status,
+                "critique": _strip_internal_ids(
+                    str(obs_payload.get("critique") or "")
+                    or "; ".join(str(o.get("rationale") or "").strip() for o in raw_obs if o.get("rationale"))
+                ),
+                "strengths": [_strip_internal_ids(s) for s in _string_list(obs_payload.get("strengths", []))],
+                "blind_spots": [_strip_internal_ids(b) for b in _string_list(obs_payload.get("blind_spots", []))],
+                "next_round_guidance": [
+                    _strip_internal_ids(g)
+                    for g in (
+                        _string_list(obs_payload.get("next_round_guidance", []))
+                        or [str(o.get("guidance") or o.get("prompt_snippet") or "").strip() for o in raw_obs if (o.get("guidance") or o.get("prompt_snippet"))]
+                    )
+                ],
+            }
 
     round_evidence: dict[str, Any] = {
         "worker_findings": round_worker_findings,

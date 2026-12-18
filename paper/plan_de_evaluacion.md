@@ -219,6 +219,7 @@ The supervisor should not need to independently reconstruct the entire
 catalogue or review every finding from scratch. The research team should
 prepare the catalogue, candidate matches, evidence and rationale; the
 supervisor can review a targeted sample and the most ambiguous cases.
+Exactly it is crucial that we have a full trace of the reasoning and standarized process that led to the matching of differetn findings, both for the writing of the paper, but MOST IMPORTANTLY the reviews critiques.
 
 Where feasible, two reviewers should independently assess a shared
 sample. Report the agreement measure used and the adjudication
@@ -240,6 +241,8 @@ reviewer_notes         Notes on ambiguity or disagreement
 The reference catalogue should be frozen before the ATLAS results are
 inspected for matching. This reduces the risk of adapting the reference
 set to fit the system's outputs.
+It should be presented as a specific mini benchmark that people could use in the future.
+
 2.6 Match categories
 Use the following mutually distinguishable outcomes:
   Category              Definition              Counts as recovered in the
@@ -279,6 +282,7 @@ The paper may report both strict recovery and a broader recovery measure
 that includes partial recovery, but the definitions must be stated in
 advance. Related observations must not be silently counted as recovered
 findings.
+
 2.7 Metrics
 Report at least:
 - Strict literature recovery: exact recoveries divided by the
@@ -304,20 +308,24 @@ observations.
 Do not describe the catalogue-based recovery rate as a complete measure
 of precision over all possible dataset flaws. The literature catalogue
 is a partial reference set, not an exhaustive ground truth.
-2.8 Repeated executions and variability
+
+2.8 Repeated executions and variability (Here we can learn a lot from the thesis but give the results in a lot more condensed way)
 Use repeated runs on selected anchor partitions to estimate how stable
-the recovery process is.
+the recovery process is. Because one very important thing in auditing is consistency of reports and findings and LLM's put that in risk so it has to be evaluated.
 
 Report:
 - Whether the same reference findings are recovered across runs.
 - Which findings are recovered inconsistently.
 - Variation in the number and category of findings.
 - Variation in evidence quality and unsupported findings.
+- Usage of tools, and creations of hypothesis
+  
 Do not treat repeated runs on the same partition as independent dataset
 samples. Present run-level variability separately from variation across
 datasets and partitions. With only a small number of repeated seeds,
 avoid strong statistical claims based on significance tests or narrow
 confidence intervals.
+
 2.9 Memory / semantic-information control
 This is a small complementary experiment, not a second primary
 evaluation block.
@@ -330,6 +338,7 @@ A practical comparison is:
 - L1: the standard representation used in the main experiment.
 - L0: the manually anonymised or reduced-semantic representation
   defined for the control.
+
 Run the comparison on one anchor partition, with three L0 executions and
 the three corresponding L1 executions already included in the main
 recovery experiment, if the protocol and partition alignment permit
@@ -342,7 +351,8 @@ guaranteeing that the model cannot recognise the dataset.
 Analyse changes in recovery, findings generated and evidence quality.
 Interpret this as a sensitivity analysis to semantic information, not a
 definitive test of memorisation.
-3. E2 --- Architectural ablation study
+
+1. E2 --- Architectural ablation study
 Priority: Critical.
 3.1 Research question
 To what extent do the main architectural layers of ATLAS contribute to
@@ -360,10 +370,13 @@ The three architectural layers considered are:
    through specialised or parallel workers using the available tools.
 3. Critic layer: reviews intermediate or final results, identifies
    weaknesses and triggers corrections or revisions.
+
 The metadata extraction and semantic representation pipeline should be
 treated as the common input/perception layer for these comparisons
 unless a separate experiment explicitly studies it.
+
 3.2 Common experimental controls
+
 For each ablation, keep the following as constant as possible:
 - Dataset and partition.
 - Initial extracted metadata and semantic context.
@@ -373,6 +386,7 @@ For each ablation, keep the following as constant as possible:
 - Maximum investigation budget.
 - Token and tool-call limits, where feasible.
 - Evaluation and matching procedure.
+  
 Ablations must be compared against the full ATLAS system under the same
 conditions.
 
@@ -382,7 +396,9 @@ more simultaneous resources. Report both the configured budget and
 actual resource consumption. If equalising one resource makes another
 incomparable, state that explicitly rather than claiming perfect
 equivalence.
+
 3.3 A1 --- Cognitive-layer ablation: direct ReAct agent
+
 Question: Does explicit hypothesis generation, prioritisation and
 planning improve auditing compared with a single agent that investigates
 directly?
@@ -395,6 +411,7 @@ Variant:
 - Remove the explicit cognitive workflow that structures the process
   into generated, ranked and planned hypotheses.
 - Produce findings in the same structured output format as ATLAS.
+  
 This is the single-agent baseline as well as the first ablation. It
 should not be counted as a separate experiment if it is implemented and
 evaluated once under the same protocol.
@@ -410,10 +427,12 @@ Measure:
 - Evidence quality.
 - Investigation coverage.
 - Cost, tool calls and runtime.
+  
 Interpretation: if ATLAS outperforms the direct ReAct agent under
 comparable budgets, this supports the value of explicit
 hypothesis-driven planning. It does not by itself prove that every
 individual cognitive subcomponent is necessary.
+
 3.4 A2 --- Investigation-layer ablation: sequential execution
 Question: Does the worker-based investigation architecture
 contribute value beyond the cognitive layer's plans?
@@ -427,6 +446,7 @@ Variant:
 - Preserve access to the same tools.
 - Preserve the content of the plans as far as possible.
 - Keep the same output and evidence requirements.
+  
 This isolates the contribution of the investigation architecture more
 directly than removing the entire worker layer without replacement.
 
@@ -438,10 +458,12 @@ Measure:
 - Runtime and resource consumption.
 - Whether parallel execution enables broader coverage within a fixed
   budget.
+
 Important: the sequential alternative must not be unintentionally
 handicapped by a smaller investigation budget. Conversely, if parallel
 workers use more total tokens or tool calls, that additional resource
 use must be visible in the results.
+
 3.5 A3 --- Critic ablation
 Question: Does the critic improve the reliability and quality of
 findings?
@@ -463,11 +485,16 @@ Focus especially on:
 - Whether critic intervention changes final literature recovery.
 - Additional tokens, tool calls and runtime attributable to the
   critic.
+
 A critic that increases cost without improving quality should be
 reported as such. A critic that changes findings but does not improve
 their evidence support should not automatically be considered
 beneficial.
+
+Fourth ablation should be with just one round. Does the system with the critic and 3 rounds attain much better results?
+
 3.6 Replication and analysis
+
 Run each ablation on the same anchor partition or partitions used for
 the full-system comparison. Two or three seeds per variant are
 preferable if resources allow.
@@ -477,13 +504,17 @@ The minimum practical design is:
 - A1 direct ReAct.
 - A2 sequential investigation.
 - A3 without critic.
+- A4 without 3 rounds
+- 
 The number of runs should be set after checking the available execution
 budget. Avoid claiming broad statistical generalisation from a very
 small number of seeds.
 
 Present paired comparisons where the same dataset partition and seed can
 be aligned. Report absolute differences as well as relative changes.
+
 3.7 Interpretation of the ablations
+
 The ablations should answer distinct questions:
   Variant                 Architectural element   Main interpretation
 tested                  
@@ -502,7 +533,9 @@ selected controls.
 Likewise, A2 tests the selected worker architecture against its
 sequential alternative; it does not establish that parallelism is
 universally beneficial.
-4. E3 --- Statistical and heuristic baseline: Flood et al.
+
+1. E3 --- Statistical and heuristic baseline: Flood et al. (If we see that Flood et al. isn't a good baseline, we should develop one)
+
 Priority: Critical.
 4.1 Research question
 What additional value does ATLAS provide compared with existing
@@ -520,7 +553,9 @@ This baseline is distinct from the single-agent ReAct ablation:
   simpler LLM-based investigation system.
 Both comparisons are useful because they test different sources of
 value.
+
 4.2 Reproduction protocol
+
 For every relevant Flood analysis:
 1. Identify the corresponding method, metric or heuristic in the
    publication.
@@ -531,6 +566,7 @@ For every relevant Flood analysis:
 5. Save the raw outputs and intermediate evidence.
 6. Map the results to the common finding representation.
 7. Document any deviation from the original method.
+   
 Maintain a reproduction log with:
 - Source section, figure, table or algorithm.
 - Analysis implemented.
@@ -539,7 +575,9 @@ Maintain a reproduction log with:
 - Implementation details.
 - Deviations and unavailable inputs.
 - Output files and execution configuration.
+  
 4.3 Scope and comparability
+
 Not every finding in Flood et al. is necessarily detectable from the CSV
 inputs available to ATLAS. Some analyses may rely on PCAP inspection,
 packet-level properties, manual interpretation or information
@@ -554,7 +592,9 @@ Therefore:
 - Do not assume that one statistical metric corresponds one-to-one
   with one design smell.
 - Report unavailable or non-reproducible analyses explicitly.
+  
 4.4 Comparison dimensions
+
 Compare Flood and ATLAS in terms of:
 - Literature findings recovered.
 - Findings or smell families detected.
@@ -575,7 +615,9 @@ observations into an interpretable finding, investigate a hypothesis
 through multiple tools, or produce evidence and traceability that a
 standalone metric does not provide. Such claims must be supported by
 actual outputs.
+
 4.5 Fairness and limitations
+
 Flood et al. is an external baseline, not necessarily a complete
 implementation of every possible statistical audit. The paper should
 state exactly which analyses were reproduced and which were not.
@@ -586,7 +628,8 @@ rather than an exact reproduction.
 The comparison should avoid a single overall precision/recall score
 unless the two approaches have equivalent coverage, output semantics and
 evaluation conditions.
-5. E4 --- Model comparison
+
+1. E4 --- Model comparison
 Priority: High.
 5.1 Research question
 To what extent does ATLAS's performance depend on the underlying LLM,
@@ -596,7 +639,9 @@ This experiment keeps the ATLAS harness fixed and varies the underlying
 model. It complements the ablations: ablations investigate the
 architecture, while model comparison investigates the model on which
 that architecture operates.
+
 5.2 Experimental design
+
 Select a small but representative set of models with meaningfully
 different capability and cost profiles. The selection should be based on
 practical availability and the evaluation budget, not on maximising the
@@ -616,6 +661,7 @@ Vary:
 Record model version and configuration. If providers expose different
 context limits, tool-calling behaviour or reasoning controls, document
 these differences.
+
 5.3 Metrics
 For each model, report:
 - Strict and partial literature recovery.
@@ -627,7 +673,9 @@ For each model, report:
 - Runtime.
 - Tool-call count.
 - Errors, retries and incomplete executions.
+- 
 5.4 Quality--cost analysis
+
 The objective is not necessarily to identify a single best model. It is
 to characterise the trade-off between audit quality and operational
 cost.
@@ -638,17 +686,21 @@ Present:
 - Evidence quality versus cost.
 - Cost per recovered literature finding, with clear caveats.
 - Model-specific failure patterns.
+  
 Cost per recovered finding is an efficiency indicator, not a standalone
 quality metric. A model that produces fewer unsupported findings may be
 preferable even if its raw recovery count is similar.
+
 5.5 Interpretation
+
 Because model and harness interact, this experiment does not isolate a
 universal causal effect of model capability. It estimates how the
 selected ATLAS configuration behaves with the selected models under the
 chosen conditions.
 
 Avoid broad claims about all LLMs based on a small model sample.
-6. E5 --- Efficiency and behavioural analysis
+
+1. E5 --- Efficiency and behavioural analysis
 Priority: High, but collected as a cross-cutting analysis rather than
 a separate large experiment.
 
@@ -666,7 +718,9 @@ Collect:
 - Worker execution time.
 - Parallel execution time, where available.
 - Incomplete or failed runs.
+  
 6.2 Behavioural metrics
+
 Where the execution logs support reliable measurement, collect:
 - Number of hypotheses generated.
 - Number of hypotheses prioritised.
@@ -680,13 +734,17 @@ Where the execution logs support reliable measurement, collect:
 These measures can help explain differences between variants. For
 example, a higher recovery rate may result from more investigation
 steps, better prioritisation or simply greater resource consumption.
+
 6.3 Reporting
+
 Use behavioural analysis to interpret the main experimental results, not
 to create an unnecessarily broad additional research question.
 
 Report distributions and per-run values where possible. Do not infer
 reasoning quality solely from the number of tools or hypotheses used.
-7. E6 --- Semantic / memory sensitivity control
+
+1. E6 --- Semantic / memory sensitivity control
+   
 Priority: Complementary.
 
 This small control investigates whether the system's recovery
@@ -710,7 +768,9 @@ information removed or transformed by L0.
 
 Keep the experiment small. Its purpose is to qualify the interpretation
 of literature recovery, not to dominate the paper.
-8. E7 --- Downstream impact (optional / out of core scope)
+
+1. E7 --- Downstream impact (optional / out of core scope)
+   
 The current paper is focused on whether ATLAS can recover and
 investigate documented findings. Prior research has already established
 that certain NIDS dataset design flaws can affect model training,
@@ -734,7 +794,9 @@ stronger causal design is justified.
 
 For the current scope, downstream impact is optional and should not
 displace literature recovery, ablations or the Flood baseline.
-9. Cross-experiment protocol and reproducibility
+
+1. Cross-experiment protocol and reproducibility
+   
 9.1 Experimental manifest
 Create a machine-readable manifest for every run. At minimum, record:
 - Run ID.
@@ -751,7 +813,9 @@ Create a machine-readable manifest for every run. At minimum, record:
 - Start and end timestamps.
 - Output locations.
 - Execution status.
+  
 9.2 Immutable inputs and versions
+
 Before the main runs:
 - Freeze dataset versions and partition definitions.
 - Record checksums.
@@ -781,7 +845,7 @@ adjudication.
 - Make missing, failed and excluded runs visible.
 Repeated LLM executions on the same data do not create independent
 dataset samples.
-10. Research questions and mapping to experiments
+1.  Research questions and mapping to experiments
   Research question       Main experiments        Evidence sought
   RQ1 --- Recovery:   E1, supported by E6     Literature recovery,
 To what extent can                              partial recovery,
@@ -814,7 +878,9 @@ ATLAS's auditing
 performance?
 E6 and E7 are supporting or optional analyses, not additional core
 research questions.
+
 11. Priorities and execution strategy
+    
 The main priority is to make the central evidence strong, not to
 maximise the number of experiments.
 Critical
@@ -828,17 +894,17 @@ Critical
 4. Flood baseline. Reproduce the applicable statistical and
    heuristic analyses and compare them on a common evaluable scope.
 High priority
-5. Model comparison. Use a limited, informative model selection and
+1. Model comparison. Use a limited, informative model selection and
    maintain the same ATLAS harness.
-6. Efficiency and behavioural logging. Collect this data
+2. Efficiency and behavioural logging. Collect this data
    automatically across all runs rather than treating it as a separate
    expensive experiment.
 Complementary / optional
-7. Semantic/memory control. Keep it small and interpret it
+1. Semantic/memory control. Keep it small and interpret it
    cautiously.
-8. Downstream impact. Defer unless new findings or datasets create
+2. Downstream impact. Defer unless new findings or datasets create
    a clear additional research contribution.
-12. Practical run budget
+3.  Practical run budget
 The exact run count should be finalised after the ablation and model
 matrix are fixed. The following is a planning structure, not a claim
 that every cell has already been executed.

@@ -72,6 +72,7 @@ def run_state_manager(
     prior_state_origin: str | None = None,
     prior_state_source: dict[str, Any] | None = None,
     max_retries: int | None = None,
+    closure_and_calibration_notes: list[str] | None = None,
 ) -> dict[str, Any]:
     normalized_state = load_canonical_batch_state(canonical_batch_state)
     prior_state = normalized_state.to_dict()
@@ -102,6 +103,10 @@ def run_state_manager(
 
     state_manager_context = build_state_manager_context(
         normalized_state, raw_handoff)
+    if closure_and_calibration_notes:
+        state_manager_context["closure_and_calibration_notes"] = [
+            str(n).strip() for n in closure_and_calibration_notes if str(n or "").strip()
+        ]
     prompt_text = ""
     raw_response_text = ""
     state_delta_record: dict[str, Any] = {}

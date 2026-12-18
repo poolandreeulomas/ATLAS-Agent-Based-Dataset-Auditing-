@@ -84,6 +84,7 @@ def run_final_batch_report(
     temperature: float = 0.0,
     log_dir: str | None = None,
     dataset_config: DatasetConfig | None = None,
+    critic_final_audit: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Generate a Final Partition Audit Report from the Final Updated State.
 
@@ -138,6 +139,7 @@ def run_final_batch_report(
         additional_findings=additional_findings,
         verified_metrics_digest=verified_metrics_digest,
         structural_context=structural_context,
+        critic_final_audit=critic_final_audit,
     )
 
     report_markdown = ""

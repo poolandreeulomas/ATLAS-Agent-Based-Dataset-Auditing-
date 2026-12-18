@@ -328,6 +328,42 @@ class AtlasTuiApp(App["str | None"]):
 
         self.push_screen(DatasetInspectorScreen(run_dir=run_dir, initial_node=initial_node))
 
+    def open_component_hub(self, component_key: str) -> None:
+        """Push the native per-component debugging hub."""
+        from atlas.ui.tui.screens.components import ComponentHubScreen
+
+        self.push_screen(ComponentHubScreen(component_key))
+
+    def open_saved_component_runs(self, component_key: str) -> None:
+        """Push the native DataTable browser of saved runs for one component."""
+        from atlas.ui.tui.screens.components import SavedComponentRunsScreen
+
+        self.push_screen(SavedComponentRunsScreen(component_key))
+
+    def open_component_inspector(
+        self,
+        component_key: str,
+        run_dir: Path,
+        *,
+        initial_subview: str = "0",
+    ) -> None:
+        """Push the native tabbed Markdown inspector for one standalone component run."""
+        from atlas.ui.tui.screens.components import ComponentRunInspectorScreen
+
+        self.push_screen(
+            ComponentRunInspectorScreen(
+                component_key,
+                run_dir,
+                initial_subview=initial_subview,
+            )
+        )
+
+    def open_tool_inventory(self) -> None:
+        """Push the native catalog of all registered deterministic analytical tools."""
+        from atlas.ui.tui.screens.components import ToolInventoryScreen
+
+        self.push_screen(ToolInventoryScreen())
+
     def run_in_classic_terminal(self, method_name: str, *args: Any, **kwargs: Any) -> Any:
         """Temporarily suspend Textual to invoke a classic NidsAgentCli flow safely."""
         try:
@@ -358,6 +394,13 @@ class AtlasTuiApp(App["str | None"]):
             return "phase3a_runtime"
         if cls_name == "HelpScreen":
             return "more_about"
+        if cls_name in {"ComponentHubScreen", "SavedComponentRunsScreen", "ComponentRunInspectorScreen"}:
+            spec = getattr(screen, "spec", None)
+            if spec is not None and getattr(spec, "classic_screen", ""):
+                return str(spec.classic_screen)
+            return "phase3a"
+        if cls_name == "ToolInventoryScreen":
+            return "tools"
         return "welcome"
 
     def switch_to_classic_ui(self) -> None:

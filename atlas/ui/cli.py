@@ -4,7 +4,7 @@ from __future__ import annotations
 import pandas as pd
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import os
 import re
 from pathlib import Path
@@ -477,6 +477,7 @@ class CriticRunContext:
     validation_report: dict[str, Any]
     runtime_metrics: dict[str, Any]
     replay_metadata: dict[str, Any] | None = None
+    critic_dossier: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -3752,10 +3753,27 @@ class NidsAgentCli:
             return "critic"
 
         try:
+            comp_run = dict(source_run.component_run or {})
+            src_batch_id = str(comp_run.get("batch_id") or "")
+            src_round_id = str(comp_run.get("round_id") or "")
+            critic_model = self._resolve_phase3a_model_name("critic")
+            critic_mode = "final_audit" if is_final_round else "inter_round"
+            print(
+                f"\nResolving saved round artifacts for {src_batch_id or 'unknown_batch'} / {src_round_id or 'unknown_round'}...",
+                flush=True,
+            )
+            round_bundles = self._build_critic_round_component_bundles(source_run)
+            m_round = re.search(r"(\d+)$", src_round_id)
+            round_idx = int(m_round.group(1)) if m_round else None
+            print(
+                f"Running Critic ({critic_model}, mode={critic_mode}) — loaded "
+                f"{len(round_bundles)} component groups, waiting for LLM response...",
+                flush=True,
+            )
             bundle = run_critic(
                 {
                     "artifact_paths": dict(source_run.artifact_paths),
-                    "component_run": dict(source_run.component_run),
+                    "component_run": comp_run,
                     "prior_state": dict(source_run.prior_state),
                     "aggregation_handoff": dict(source_run.aggregation_handoff),
                     "state_manager_context": dict(source_run.state_manager_context),
@@ -3765,11 +3783,12 @@ class NidsAgentCli:
                     "validation_report": dict(source_run.validation_report),
                     "runtime_metrics": dict(source_run.runtime_metrics),
                 },
-                model_name=self._resolve_phase3a_model_name("critic"),
+                model_name=critic_model,
                 caller_mode="cli",
                 is_final_round=is_final_round,
-                round_component_bundles=self._build_critic_round_component_bundles(
-                    source_run),
+                prior_state=dict(source_run.prior_state) or None,
+                round_index=round_idx,
+                round_component_bundles=round_bundles,
             )
         except Exception as exc:  # noqa: BLE001
             self._show_error(f"critic failed: {exc}")
@@ -4688,6 +4707,24 @@ class NidsAgentCli:
 
         return True
 
+    @staticmethod
+    def _sort_run_dirs_newest_first(run_dirs: list[Path]) -> list[Path]:
+        """Sort run dirs by numeric run index descending (avoids '999' > '1517')."""
+        def _key(p: Path) -> tuple[int, str]:
+            m = re.search(r"_run_(\d+)_", p.name)
+            return (int(m.group(1)) if m else -1, p.name)
+        return sorted(run_dirs, key=_key, reverse=True)
+
+    @staticmethod
+    def _read_light_component_run_stub(run_dir: Path) -> dict[str, Any] | None:
+        comp_file = run_dir / "component_run.json"
+        if not comp_file.is_file():
+            return None
+        try:
+            return {"component_run": load_json(comp_file)}
+        except Exception:  # noqa: BLE001
+            return None
+
     def _find_latest_matching_component_bundle(
         self,
         *,
@@ -4698,20 +4735,23 @@ class NidsAgentCli:
         round_id: str | None = None,
         hypothesis_id: str | None = None,
     ) -> dict[str, Any] | None:
-        for run_dir in list_dirs_fn():
-            try:
-                bundle = load_bundle_fn(run_dir)
-            except Exception:  # noqa: BLE001
+        for run_dir in self._sort_run_dirs_newest_first(list(list_dirs_fn() or [])):
+            stub = self._read_light_component_run_stub(run_dir)
+            if stub is None:
                 continue
-            if not self._is_component_bundle_ready(component_name, bundle):
+            if not self._is_component_bundle_ready(component_name, stub):
                 continue
-            if self._bundle_matches_critic_anchor(
-                bundle,
+            if not self._bundle_matches_critic_anchor(
+                stub,
                 batch_id=batch_id,
                 round_id=round_id,
                 hypothesis_id=hypothesis_id,
             ):
-                return bundle
+                continue
+            try:
+                return load_bundle_fn(run_dir)
+            except Exception:  # noqa: BLE001
+                continue
         return None
 
     def _find_matching_worker_bundles(
@@ -4723,25 +4763,35 @@ class NidsAgentCli:
         task_ids: set[str],
     ) -> list[dict[str, Any]]:
         bundles: list[dict[str, Any]] = []
-        for run_dir in list_worker_run_dirs():
-            try:
-                bundle = load_worker_bundle(run_dir)
-            except Exception:  # noqa: BLE001
+        matched_any = False
+        misses_after_match = 0
+        for run_dir in self._sort_run_dirs_newest_first(list(list_worker_run_dirs() or [])):
+            stub = self._read_light_component_run_stub(run_dir)
+            if stub is None:
                 continue
-            if not self._is_component_bundle_ready("worker", bundle):
+            if not self._is_component_bundle_ready("worker", stub):
                 continue
             if not self._bundle_matches_critic_anchor(
-                bundle,
+                stub,
                 batch_id=batch_id,
                 round_id=round_id,
                 hypothesis_id=hypothesis_id,
             ):
+                if matched_any and not task_ids:
+                    misses_after_match += 1
+                    if misses_after_match >= 40:
+                        break
                 continue
-            task_id = str(bundle.get("component_run", {}
-                                     ).get("task_id") or "").strip()
+            task_id = str(stub.get("component_run", {}).get("task_id") or "").strip()
             if task_ids and task_id not in task_ids:
                 continue
+            try:
+                bundle = load_worker_bundle(run_dir)
+            except Exception:  # noqa: BLE001
+                continue
             bundles.append(bundle)
+            matched_any = True
+            misses_after_match = 0
             if task_ids and len(bundles) >= len(task_ids):
                 break
         bundles.sort(
@@ -8242,6 +8292,7 @@ class NidsAgentCli:
             runtime_metrics=dict(bundle.get("runtime_metrics", {})),
             replay_metadata=dict(bundle.get("replay_metadata", {})) if bundle.get(
                 "replay_metadata") else None,
+            critic_dossier=dict(bundle.get("critic_dossier", {}) or {}),
         )
 
     def _load_phase3a_runtime_run_context(
@@ -8818,6 +8869,7 @@ class NidsAgentCli:
             runtime_metrics=dict(bundle.get("runtime_metrics", {})),
             replay_metadata=dict(bundle.get("replay_metadata", {})) if bundle.get(
                 "replay_metadata") else None,
+            critic_dossier=dict(bundle.get("critic_dossier", {}) or {}),
         )
 
     def _build_phase3a_runtime_run_context(

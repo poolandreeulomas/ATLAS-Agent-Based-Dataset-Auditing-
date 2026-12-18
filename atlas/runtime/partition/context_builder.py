@@ -135,9 +135,18 @@ def build_critic_guidance_context(previous_round_manifest: object | None) -> dic
             )
             if is_active:
                 module_bucket["active_directives"].append(normalized_directive)
+                target_parts: list[str] = []
+                if normalized_directive["hypothesis_ids"]:
+                    target_parts.append("hyp=" + ",".join(normalized_directive["hypothesis_ids"]))
+                if normalized_directive["tool_names"]:
+                    target_parts.append("tools=" + ",".join(normalized_directive["tool_names"]))
+                if normalized_directive["feature_names"]:
+                    target_parts.append("features=" + ",".join(normalized_directive["feature_names"]))
+                target_tag = f" ({'; '.join(target_parts)})" if target_parts else ""
+                rationale_tag = f" — Why: {normalized_directive['rationale']}" if normalized_directive["rationale"] else ""
                 snippet = (
-                    f"[{normalized_directive['directive_id']}|{priority.upper()}|{normalized_directive['action']}] "
-                    f"{instruction}"
+                    f"[{normalized_directive['directive_id']}|{priority.upper()}|{normalized_directive['action']}]"
+                    f"{target_tag}: {instruction}{rationale_tag}"
                 )
                 module_bucket["prompt_snippets"].append(snippet)
             else:

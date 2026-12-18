@@ -1,6 +1,31 @@
-# Evaluation Metric Extraction Pipeline
+# Evaluation Pipeline
 
-This directory contains the metric extraction pipeline used to compute all evaluation metrics for the multi-agent forensic dataset auditing framework thesis.
+This directory contains the evaluation infrastructure for ATLAS, covering both the **SIGMETRICS 2027 evaluation protocol** (see [plan_de_evaluacion.md](../paper/plan_de_evaluacion.md)) and the legacy thesis metric-extraction scripts under `scripts/`.
+
+## SIGMETRICS 2027 Directory Structure
+
+```text
+evaluation/
+├── configs/                        # Shared experiment manifests & dataset/schema mappings
+├── catalogue/                      # E1: Frozen external reference catalogue, E1a/E1b guides, matching_log/
+├── datasets/                       # E1/E1c/E6: Sampling scripts, Clean-Synth-NIDS generator, L0 anonymizer, checksums
+├── baselines/                      # E3: Non-LLM baselines
+│   ├── flood_et_al/                # E3a: Flood et al. (EuroS&P 2024) CSV-only heuristics (fetch_upstream.py + adapted metadata)
+│   └── deterministic_pipeline/     # E3b: Fixed non-adaptive sweep of ATLAS's deterministic tools
+├── ablations/                      # E2: A1 (ReAct), A2 (sequential), A3 (no critic), A4 (1 round)
+├── models/                         # E4: 3-model comparison configs & analysis (M1, M2, M3)
+├── scripts/                        # Legacy thesis metric extraction pipeline + E5 analysis scripts
+├── audit/                          # (gitignored) Generated audit reports
+├── findings/                       # (gitignored) Generated findings data
+├── outputs/                        # (gitignored) Generated run outputs, baseline results, figures, tables
+└── reproducibility/                # (gitignored) Generated reproducibility analysis
+```
+
+---
+
+## Legacy Thesis Metric Extraction Pipeline
+
+The scripts under `scripts/` compute all evaluation metrics for the original multi-agent forensic dataset auditing thesis (14-run frozen corpus):
 
 ## Directory Structure
 

@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from atlas.runtime.state.store import get_interpretive_hypothesis
+from atlas.components.state_manager.contracts import TERMINAL_HYPOTHESIS_STATUSES
 from atlas.components.state_manager.state_loader import load_canonical_batch_state
+from atlas.runtime.state.store import get_interpretive_hypothesis
 from atlas.tools.registry import get_tool_capability_records
 
 
@@ -820,8 +821,8 @@ def _build_active_hypothesis_gaps(state: Any) -> list[dict[str, Any]]:
         if not hypothesis_id:
             continue
         status = str(hypothesis_dict.get("status", "") or "").lower().strip()
-        # Only include gaps for non-resolved hypotheses
-        if status in ("resolved", "confirmed", "refuted", "dismissed", "closed"):
+        # Only include gaps for non-terminal hypotheses (aligned with state_manager.contracts)
+        if status in TERMINAL_HYPOTHESIS_STATUSES or status in ("resolved", "confirmed", "dismissed", "closed"):
             continue
         open_gaps = _string_list(hypothesis_dict.get("open_gaps"))
         if not open_gaps:
@@ -1034,6 +1035,461 @@ def _build_process_coverage_summary(
     return summary
 
 
+def _safe_str(value: Any, max_chars: int = 0) -> str:
+    text = str(value or "").strip()
+    if max_chars > 0 and len(text) > max_chars:
+        return text[: max_chars - 3].rstrip() + "..."
+    return text
+
+
+def _tool_catalog_partition() -> tuple[dict[str, list[str]], list[str]]:
+    """Return (enabled_tools_by_role, disabled_tool_names)."""
+    enabled_records = get_tool_capability_records(include_disabled=False)
+    all_records = get_tool_capability_records(include_disabled=True)
+    by_role: dict[str, list[str]] = {}
+    for name, rec in sorted(enabled_records.items()):
+        role = _safe_str(rec.get("epistemic_role") or "other")
+        by_role.setdefault(role, []).append(name)
+    disabled = sorted(set(all_records.keys()) - set(enabled_records.keys()))
+    return by_role, disabled
+
+
+def _format_tool_event_line(event: dict[str, Any]) -> str:
+    tool_name = _safe_str(event.get("tool_name") or "unknown_tool")
+    action = event.get("action") if isinstance(event.get("action"), dict) else {}
+    raw_out = event.get("raw_tool_output") if isinstance(event.get("raw_tool_output"), dict) else {}
+    f1 = _safe_str(action.get("feature_name") or raw_out.get("feature_name"))
+    f2 = _safe_str(action.get("related_feature_name") or raw_out.get("related_feature_name"))
+    args = ", ".join(part for part in (f1, f2) if part and part != "__dataset__")
+    status = _safe_str(event.get("status") or raw_out.get("status") or "ok")
+    if bool(event.get("cache_hit")) or bool(event.get("from_batch_memory")):
+        status = "cached"
+    call_id = _safe_str(event.get("call_id") or raw_out.get("call_id"))
+    err = _safe_str(event.get("error") or raw_out.get("error"), max_chars=80)
+    suffix = f" [{call_id}]" if call_id else ""
+    if err and status != "ok":
+        suffix += f" ({err})"
+    return f"{tool_name}({args}) -> {status}{suffix}"
+
+
+def _build_world_and_budget(
+    *,
+    round_index: int | None,
+    max_rounds: int | None,
+    selection_budget: int | None,
+    dataset_metadata: dict[str, Any] | None,
+    touched_feature_count: int,
+    enabled_tools_by_role: dict[str, list[str]],
+    disabled_tools: list[str],
+    rounds_observed: int,
+) -> dict[str, Any]:
+    meta = dict(dataset_metadata or {})
+    eff_round = int(round_index) if round_index is not None else max(1, rounds_observed)
+    eff_max = int(max_rounds) if max_rounds is not None else eff_round
+    world: dict[str, Any] = {
+        "round_index": eff_round,
+        "max_rounds": eff_max,
+        "rounds_remaining": max(0, eff_max - eff_round),
+        "enabled_tools_by_role": enabled_tools_by_role,
+        "disabled_tools": disabled_tools,
+    }
+    if selection_budget is not None:
+        world["selection_budget"] = int(selection_budget)
+    if "is_single_class" in meta:
+        world["is_single_class"] = bool(meta.get("is_single_class"))
+    if meta.get("n_rows") is not None:
+        world["n_rows"] = _int_value(meta.get("n_rows"))
+    if isinstance(meta.get("class_support"), dict) and meta["class_support"]:
+        world["class_support"] = dict(meta["class_support"])
+    columns: dict[str, Any] = {"touched_by_tools": touched_feature_count}
+    if meta.get("total_columns") is not None:
+        columns["total"] = _int_value(meta.get("total_columns"))
+    if meta.get("overview_columns") is not None:
+        columns["in_overview"] = _int_value(meta.get("overview_columns"))
+    world["columns"] = columns
+    return world
+
+
+def _extract_ranking_rationales(raw_component_bundles: dict[str, Any]) -> dict[str, str]:
+    ranking_bundle = raw_component_bundles.get("hypothesis_ranking")
+    if not isinstance(ranking_bundle, dict):
+        return {}
+    parsed = ranking_bundle.get("parsed_output") or ranking_bundle.get("ranking_decision") or {}
+    if not isinstance(parsed, dict):
+        return {}
+    rationales: dict[str, str] = {}
+    for item in parsed.get("selection_rationales") or []:
+        if not isinstance(item, dict):
+            continue
+        hid = _safe_str(item.get("hypothesis_id"))
+        reason = _safe_str(item.get("reason"), max_chars=260)
+        if hid and reason:
+            rationales[hid] = reason
+    return rationales
+
+
+def _build_selected_hypothesis_dossiers(
+    *,
+    selected_hypothesis_ids: list[str],
+    canonical_state: Any,
+    prior_state: dict[str, Any] | None,
+    raw_component_bundles: dict[str, Any],
+    worker_bundles: list[dict[str, Any]],
+    all_state_manager_bundles: list[dict[str, Any]],
+    ranking_rationales: dict[str, str],
+) -> list[dict[str, Any]]:
+    curr_by_id: dict[str, dict[str, Any]] = {}
+    for hyp in getattr(canonical_state, "interpretive_hypotheses", []) or []:
+        if hasattr(hyp, "to_dict"):
+            d = hyp.to_dict()
+            hid = _safe_str(d.get("hypothesis_id"))
+            if hid:
+                curr_by_id[hid] = d
+    prior_by_id: dict[str, dict[str, Any]] = {}
+    for item in (prior_state or {}).get("interpretive_hypotheses", []) or []:
+        if isinstance(item, dict):
+            hid = _safe_str(item.get("hypothesis_id"))
+            if hid:
+                prior_by_id[hid] = item
+
+    # Map Planner strategies by hypothesis_id
+    plan_by_id: dict[str, dict[str, Any]] = {}
+    planner_bundle = raw_component_bundles.get("planner")
+    if isinstance(planner_bundle, dict):
+        planner_out = planner_bundle.get("parsed_output") or {}
+        if isinstance(planner_out, dict):
+            for strat in planner_out.get("planner_strategies") or []:
+                if isinstance(strat, dict):
+                    hid = _safe_str(strat.get("hypothesis_id"))
+                    if hid:
+                        plan_by_id[hid] = {
+                            "strategy_id": _safe_str(strat.get("strategy_id")),
+                            "strategic_objective": _safe_str(strat.get("strategic_objective"), max_chars=280),
+                            "key_checks": [_safe_str(c, max_chars=220) for c in (strat.get("key_checks") or [])[:6] if _safe_str(c)],
+                            "success_criteria": [_safe_str(c, max_chars=200) for c in (strat.get("success_criteria") or [])[:5] if _safe_str(c)],
+                            "router_constraints": [_safe_str(c, max_chars=200) for c in (strat.get("router_constraints") or [])[:6] if _safe_str(c)],
+                        }
+
+    # Map Router tasks by hypothesis_id and task_id -> hypothesis_id
+    routing_by_id: dict[str, list[dict[str, Any]]] = {}
+    task_to_hyp: dict[str, str] = {}
+    for rbundle in _bundle_list(raw_component_bundles.get("router")):
+        rout = rbundle.get("parsed_output") or {}
+        if not isinstance(rout, dict):
+            continue
+        comp = rbundle.get("component_run") or {}
+        for wt in rout.get("worker_tasks") or []:
+            if not isinstance(wt, dict):
+                continue
+            hid = _safe_str(wt.get("hypothesis_id") or rout.get("hypothesis_id") or comp.get("hypothesis_id"))
+            tid = _safe_str(wt.get("task_id"))
+            if not hid:
+                continue
+            if tid:
+                task_to_hyp[tid] = hid
+            routing_by_id.setdefault(hid, []).append(
+                {
+                    "task_id": tid,
+                    "task_scope": _safe_str(wt.get("task_scope"), max_chars=240),
+                    "allowed_actions": _string_list(wt.get("allowed_actions")),
+                    "local_context_refs": _string_list(wt.get("local_context_refs")),
+                    "stop_conditions": [_safe_str(s, max_chars=180) for s in (wt.get("stop_conditions") or [])[:4] if _safe_str(s)],
+                }
+            )
+
+    # Map Worker execution traces by hypothesis_id
+    exec_by_id: dict[str, list[dict[str, Any]]] = {}
+    for wbundle in worker_bundles:
+        comp = dict(wbundle.get("component_run", {}) or {})
+        metrics = dict(wbundle.get("runtime_metrics", {}) or {})
+        wtask = dict(wbundle.get("worker_task", {}) or {})
+        tid = _safe_str(comp.get("task_id") or wtask.get("task_id"))
+        hid = _safe_str(comp.get("hypothesis_id") or wtask.get("hypothesis_id") or task_to_hyp.get(tid))
+        if not hid:
+            continue
+        tool_lines = [
+            _format_tool_event_line(ev)
+            for ev in (wbundle.get("tool_events") or [])[:16]
+            if isinstance(ev, dict)
+        ]
+        exec_by_id.setdefault(hid, []).append(
+            {
+                "task_id": tid,
+                "status": _safe_str(comp.get("status") or "unknown"),
+                "termination_cause": _safe_str(metrics.get("termination_cause") or "unknown"),
+                "steps_used": _int_value(metrics.get("step_count", metrics.get("tool_event_count"))),
+                "failure_events": _int_value(metrics.get("failure_event_count")),
+                "tool_calls": tool_lines,
+            }
+        )
+
+    # Map State Manager applied_updates by hypothesis_id
+    updates_by_id: dict[str, list[dict[str, str]]] = {}
+    for smbundle in all_state_manager_bundles:
+        comp = dict(smbundle.get("component_run", {}) or {})
+        sur = dict(smbundle.get("state_update_result", {}) or {})
+        hid = _safe_str(comp.get("hypothesis_id") or sur.get("hypothesis_id"))
+        if not hid:
+            continue
+        updates = []
+        for u in (sur.get("applied_updates") or [])[:8]:
+            if isinstance(u, dict):
+                updates.append(
+                    {
+                        "field": _safe_str(u.get("field")),
+                        "reason": _safe_str(u.get("reason"), max_chars=220),
+                    }
+                )
+        updates_by_id[hid] = updates
+
+    dossiers: list[dict[str, Any]] = []
+    for hid in selected_hypothesis_ids:
+        curr = curr_by_id.get(hid, {})
+        prior = prior_by_id.get(hid, {})
+        prior_findings = _string_list(prior.get("merged_findings"))
+        curr_findings = _string_list(curr.get("merged_findings"))
+        prior_finding_set = set(prior_findings)
+        new_findings = [_safe_str(f, max_chars=320) for f in curr_findings if f not in prior_finding_set][:12]
+        prior_refs = set(_string_list(prior.get("evidence_refs")))
+        curr_refs = _string_list(curr.get("evidence_refs"))
+        refs_added = [r for r in curr_refs if r not in prior_refs][:20]
+        tasks = routing_by_id.get(hid, [])
+        dossiers.append(
+            {
+                "hypothesis_id": hid,
+                "ranking_reason": ranking_rationales.get(hid, ""),
+                "plan": plan_by_id.get(hid, {}),
+                "routing": {
+                    "task_count": len(tasks),
+                    "worker_tasks": tasks,
+                },
+                "execution_trace": exec_by_id.get(hid, []),
+                "state_delta": {
+                    "status": {
+                        "prior": _safe_str(prior.get("status") or ("new" if not prior else "unresolved")),
+                        "current": _safe_str(curr.get("status") or "unresolved"),
+                    },
+                    "summary": {
+                        "prior": _safe_str(prior.get("summary"), max_chars=320),
+                        "current": _safe_str(curr.get("summary"), max_chars=320),
+                    },
+                    "open_gaps": {
+                        "prior": [_safe_str(g, max_chars=220) for g in _string_list(prior.get("open_gaps"))[:8]],
+                        "current": [_safe_str(g, max_chars=220) for g in _string_list(curr.get("open_gaps"))[:8]],
+                    },
+                    "new_findings": new_findings,
+                    "total_merged_findings_count": len(curr_findings),
+                    "preserved_contradictions": [
+                        _safe_str(c, max_chars=260)
+                        for c in _string_list(curr.get("preserved_contradictions"))[:6]
+                    ],
+                    "evidence_refs_added": refs_added,
+                    "applied_updates": updates_by_id.get(hid, []),
+                },
+            }
+        )
+    return dossiers
+
+
+def _compact_global_aggregation(
+    global_aggregation_summary: dict[str, Any] | None,
+    *,
+    max_chars: int = 3000,
+) -> dict[str, Any]:
+    """Return a bounded, high-signal projection of global_aggregation_summary."""
+    import json as _json
+
+    if not isinstance(global_aggregation_summary, dict) or not global_aggregation_summary:
+        return {}
+    compact: dict[str, Any] = {}
+    for k in (
+        "hypothesis_count",
+        "preserved_contradiction_count",
+        "shared_features",
+        "cross_hypothesis_tensions",
+        "cross_hypothesis_overlaps",
+        "summary",
+    ):
+        val = global_aggregation_summary.get(k)
+        if not val:
+            continue
+        if isinstance(val, list):
+            val = val[:8]
+        elif isinstance(val, str) and len(val) > 600:
+            val = val[:597].rstrip() + "..."
+        trial = {**compact, k: val}
+        if len(_json.dumps(trial, ensure_ascii=True, default=str)) <= max_chars:
+            compact = trial
+    return compact
+
+
+def _build_unselected_and_closed_universe(
+    *,
+    canonical_state: Any,
+    selected_hypothesis_ids: list[str],
+    ranking_history: list[dict[str, Any]],
+    ranking_rationales: dict[str, str],
+    global_aggregation_summary: dict[str, Any] | None,
+) -> dict[str, Any]:
+    selected_set = set(selected_hypothesis_ids)
+    counts: dict[str, int] = {}
+    last_round: dict[str, str] = {}
+    for entry in ranking_history:
+        rid = _safe_str(entry.get("round_id"))
+        for hid in entry.get("selected_hypothesis_ids") or []:
+            counts[hid] = counts.get(hid, 0) + 1
+            last_round[hid] = rid
+
+    substrate = dict(getattr(canonical_state, "structural_substrate", {}) or {})
+    region_ids_set = {
+        _safe_str(r.get("region_id"))
+        for r in (substrate.get("compressed_regions") or [])
+        if isinstance(r, dict) and _safe_str(r.get("region_id"))
+    }
+
+    items: list[dict[str, Any]] = []
+    for hyp in getattr(canonical_state, "interpretive_hypotheses", []) or []:
+        if not hasattr(hyp, "to_dict"):
+            continue
+        d = hyp.to_dict()
+        hid = _safe_str(d.get("hypothesis_id"))
+        if not hid or hid in selected_set:
+            continue
+        status = _safe_str(d.get("status") or "unresolved").lower()
+        refs = set(_string_list(d.get("evidence_refs")))
+        matched_regions = sorted(r for r in region_ids_set if r in refs)
+        items.append(
+            {
+                "hypothesis_id": hid,
+                "status": status,
+                "is_terminal": status in TERMINAL_HYPOTHESIS_STATUSES,
+                "times_selected": counts.get(hid, 0),
+                "last_selected_round": last_round.get(hid, ""),
+                "region_ids": matched_regions,
+                "open_gap_count": len(_string_list(d.get("open_gaps"))),
+                "one_line_summary": _truncate_summary(str(d.get("summary") or ""), 200),
+                "ranking_reason": ranking_rationales.get(hid, ""),
+            }
+        )
+    payload: dict[str, Any] = {"hypotheses": items}
+    compact_global = _compact_global_aggregation(global_aggregation_summary, max_chars=2500)
+    if compact_global:
+        payload["global_aggregation_summary"] = compact_global
+    return payload
+
+
+def _build_cumulative_coverage_and_memory(
+    *,
+    batch_evidence_store: Any | None,
+    process_coverage_summary: dict[str, Any],
+    enabled_tools_by_role: dict[str, list[str]],
+    disabled_tools: list[str],
+) -> dict[str, Any]:
+    enabled_tool_names = sorted(
+        t for tools in enabled_tools_by_role.values() for t in tools
+    )
+    if batch_evidence_store is not None and hasattr(batch_evidence_store, "cumulative_coverage_summary"):
+        cov = dict(batch_evidence_store.cumulative_coverage_summary() or {})
+        tool_counts = dict(cov.get("tool_counts_by_name") or {})
+        feat_counts = dict(cov.get("feature_counts_by_name") or {})
+        telemetry = dict(batch_evidence_store.telemetry_summary() or {})
+        telemetry.pop("prompt_chars_by_component", None)
+        return {
+            "source": "batch_evidence_store_cumulative",
+            "unique_stored_facts": cov.get("unique_stored_facts", 0),
+            "tool_counts_by_name": tool_counts,
+            "unique_counts_by_tool": dict(cov.get("unique_counts_by_tool") or {}),
+            "unused_enabled_tools": [t for t in enabled_tool_names if tool_counts.get(t, 0) == 0],
+            "disabled_tools": disabled_tools,
+            "dataset_tools_status": dict(cov.get("dataset_tools_status") or {}),
+            "touched_feature_count": cov.get("touched_feature_count", 0),
+            "top_features_touched": [
+                {"feature_name": k, "calls": v}
+                for k, v in list(feat_counts.items())[:15]
+            ],
+            "memory_telemetry": telemetry,
+        }
+    tool_counts = dict(process_coverage_summary.get("tool_counts_by_name") or {})
+    return {
+        "source": "current_round_fallback",
+        "tool_counts_by_name": tool_counts,
+        "unused_enabled_tools": [t for t in enabled_tool_names if tool_counts.get(t, 0) == 0],
+        "disabled_tools": disabled_tools,
+        "dataset_tools_status": {
+            "duplication_analysis": tool_counts.get("duplication_analysis", 0) > 0,
+            "row_order_leakage_analysis": tool_counts.get("row_order_leakage_analysis", 0) > 0,
+        },
+        "top_features_touched": list(process_coverage_summary.get("top_features_touched") or [])[:15],
+        "touched_feature_count": len(process_coverage_summary.get("top_features_touched") or []),
+    }
+
+
+def _build_verified_metrics_digest_for_critic(
+    *,
+    batch_evidence_store: Any | None,
+    canonical_state: Any,
+    target_hypothesis_ids: list[str] | None,
+    dataset_metadata: dict[str, Any] | None,
+    max_chars: int,
+) -> dict[str, Any]:
+    if batch_evidence_store is None or not hasattr(batch_evidence_store, "build_verified_metrics_digest"):
+        return {}
+    meta = dict(dataset_metadata or {})
+    known_cols = [str(c) for c in (meta.get("valid_numeric_features") or []) if str(c).strip()]
+    if not known_cols and hasattr(batch_evidence_store, "cumulative_coverage_summary"):
+        known_cols = list(batch_evidence_store.cumulative_coverage_summary().get("touched_features") or [])
+    target_set = set(target_hypothesis_ids) if target_hypothesis_ids is not None else None
+    text_parts: list[str] = []
+    for hyp in getattr(canonical_state, "interpretive_hypotheses", []) or []:
+        if not hasattr(hyp, "to_dict"):
+            continue
+        d = hyp.to_dict()
+        hid = _safe_str(d.get("hypothesis_id"))
+        if target_set is not None and hid not in target_set:
+            continue
+        text_parts.append(str(d.get("summary") or ""))
+        text_parts.extend(_string_list(d.get("merged_findings")))
+        text_parts.extend(_string_list(d.get("preserved_contradictions")))
+    blob = "\n".join(text_parts)
+    priority_feats = {col for col in known_cols if col and col in blob}
+    part_cls = meta.get("partition_class_summary")
+    return dict(
+        batch_evidence_store.build_verified_metrics_digest(
+            priority_features=priority_feats or None,
+            partition_class_summary=part_cls if isinstance(part_cls, dict) else None,
+            max_chars=max_chars,
+        )
+        or {}
+    )
+
+
+def _build_final_audit_hypotheses(canonical_state: Any) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    for hyp in getattr(canonical_state, "interpretive_hypotheses", []) or []:
+        if not hasattr(hyp, "to_dict"):
+            continue
+        d = hyp.to_dict()
+        hid = _safe_str(d.get("hypothesis_id"))
+        if not hid:
+            continue
+        status = _safe_str(d.get("status") or "unresolved").lower()
+        items.append(
+            {
+                "hypothesis_id": hid,
+                "status": status,
+                "is_terminal": status in TERMINAL_HYPOTHESIS_STATUSES,
+                "revision_count": _int_value(d.get("revision_count")),
+                "last_updated_round": _safe_str(d.get("last_updated_round")),
+                "summary": _safe_str(d.get("summary"), max_chars=450),
+                "merged_findings": [_safe_str(f, max_chars=360) for f in _string_list(d.get("merged_findings"))],
+                "preserved_contradictions": [_safe_str(c, max_chars=300) for c in _string_list(d.get("preserved_contradictions"))],
+                "open_gaps": [_safe_str(g, max_chars=240) for g in _string_list(d.get("open_gaps"))],
+                "evidence_refs": _string_list(d.get("evidence_refs")),
+            }
+        )
+    return items
+
+
 def build_critic_context(
     state_manager_bundle: dict[str, Any],
     *,
@@ -1041,6 +1497,15 @@ def build_critic_context(
     round_component_bundles: dict[str, Any] | None = None,
     prior_state: dict[str, Any] | None = None,
     prior_round_histories: list[dict[str, Any]] | None = None,
+    round_index: int | None = None,
+    max_rounds: int | None = None,
+    selection_budget: int | None = None,
+    batch_evidence_store: Any | None = None,
+    all_state_manager_bundles: list[dict[str, Any]] | None = None,
+    global_aggregation_summary: dict[str, Any] | None = None,
+    prior_critic_ledger: dict[str, Any] | None = None,
+    dataset_metadata: dict[str, Any] | None = None,
+    critic_mode: str | None = None,
 ) -> dict[str, Any]:
     raw = state_manager_bundle if isinstance(
         state_manager_bundle, dict) else {}
@@ -1253,6 +1718,85 @@ def build_critic_context(
         "round_id": round_id,
     }
 
+    effective_mode = critic_mode or ("final_audit" if is_final_round else "inter_round")
+    enabled_tools_by_role, disabled_tools = _tool_catalog_partition()
+    cumulative_coverage = _build_cumulative_coverage_and_memory(
+        batch_evidence_store=batch_evidence_store,
+        process_coverage_summary=process_coverage_summary,
+        enabled_tools_by_role=enabled_tools_by_role,
+        disabled_tools=disabled_tools,
+    )
+    world_and_budget = _build_world_and_budget(
+        round_index=round_index,
+        max_rounds=max_rounds,
+        selection_budget=selection_budget,
+        dataset_metadata=dataset_metadata,
+        touched_feature_count=_int_value(cumulative_coverage.get("touched_feature_count")),
+        enabled_tools_by_role=enabled_tools_by_role,
+        disabled_tools=disabled_tools,
+        rounds_observed=len(ranking_history),
+    )
+    ranking_rationales = _extract_ranking_rationales(raw_component_bundles)
+    sm_bundles_list = (
+        [b for b in all_state_manager_bundles if isinstance(b, dict)]
+        if all_state_manager_bundles
+        else ([raw] if raw else [])
+    )
+    digest_cap = 24000 if effective_mode == "final_audit" else 10000
+    verified_metrics_digest = _build_verified_metrics_digest_for_critic(
+        batch_evidence_store=batch_evidence_store,
+        canonical_state=canonical_state,
+        target_hypothesis_ids=None if effective_mode == "final_audit" else selected_hypothesis_ids,
+        dataset_metadata=dataset_metadata,
+        max_chars=digest_cap,
+    )
+
+    if effective_mode == "final_audit":
+        critic_dossier: dict[str, Any] = {
+            "mode": "final_audit",
+            "world_and_budget": world_and_budget,
+            "all_hypotheses": _build_final_audit_hypotheses(canonical_state),
+            "cumulative_coverage_and_memory": cumulative_coverage,
+            "verified_metrics_digest": verified_metrics_digest,
+        }
+        compact_ga = _compact_global_aggregation(global_aggregation_summary, max_chars=3000)
+        if compact_ga:
+            critic_dossier["global_aggregation_summary"] = compact_ga
+    else:
+        critic_dossier = {
+            "mode": "inter_round",
+            "world_and_budget": world_and_budget,
+            "prior_critic_ledger": dict(prior_critic_ledger or {}),
+            "selected_hypothesis_dossiers": _build_selected_hypothesis_dossiers(
+                selected_hypothesis_ids=selected_hypothesis_ids,
+                canonical_state=canonical_state,
+                prior_state=prior_state,
+                raw_component_bundles=raw_component_bundles,
+                worker_bundles=worker_bundles,
+                all_state_manager_bundles=sm_bundles_list,
+                ranking_rationales=ranking_rationales,
+            ),
+            "unselected_and_closed_universe": _build_unselected_and_closed_universe(
+                canonical_state=canonical_state,
+                selected_hypothesis_ids=selected_hypothesis_ids,
+                ranking_history=ranking_history,
+                ranking_rationales=ranking_rationales,
+                global_aggregation_summary=global_aggregation_summary,
+            ),
+            "cumulative_coverage_and_memory": cumulative_coverage,
+            "verified_metrics_digest": verified_metrics_digest,
+        }
+
+    known_call_ids: set[str] = set()
+    if batch_evidence_store is not None and hasattr(batch_evidence_store, "known_call_ids"):
+        known_call_ids.update(batch_evidence_store.known_call_ids())
+    for wbundle in worker_bundles:
+        for ev in wbundle.get("tool_events") or []:
+            if isinstance(ev, dict):
+                cid = _safe_str(ev.get("call_id"))
+                if cid:
+                    known_call_ids.add(cid)
+
     return {
         "critic_input_min": critic_input_min,
         "semantic_landscape_summary": semantic_landscape_summary,
@@ -1265,6 +1809,9 @@ def build_critic_context(
         "module_behavior_summaries": module_behavior_summaries,
         "process_signal_summary": process_signal_summary,
         "process_coverage_summary": process_coverage_summary,
+        "critic_dossier": critic_dossier,
         "known_evidence_refs": sorted(known_evidence_refs),
+        "known_call_ids": sorted(known_call_ids),
+        "disabled_tools": disabled_tools,
         "source_state_manager_run_path": str(artifact_paths.get("component_run_path", "") or ""),
     }

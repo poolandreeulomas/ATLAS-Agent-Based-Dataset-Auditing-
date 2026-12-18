@@ -238,7 +238,7 @@ def test_build_planner_prompt_sanitizes_forbidden_reranking_terms():
     # Verify that batch_id and round_id are preserved
     assert "round-001" in prompt
     assert "test-batch" in prompt
-    assert "ADDITIONAL CRITIC GUIDANCE:" in prompt
+    assert "=== CRITICAL CRITIC DIRECTIVES (COMPLY-OR-EXPLAIN) ===" in prompt
     assert "Preserve the productive line in the next investigation strategy." in prompt
 
 

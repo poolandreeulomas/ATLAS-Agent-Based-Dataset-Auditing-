@@ -308,10 +308,17 @@ class BatchEvidenceStore:
 
         prio_set = {str(f).strip() for f in (priority_features or ()) if str(f).strip()}
 
-        def _salience_key(feat_key: str) -> tuple[int, int, float, str]:
+        _discriminating_tools = {
+            "conditional_feature_analysis",
+            "shortcut_analysis",
+            "subgroup_stratified_analysis",
+        }
+
+        def _salience_key(feat_key: str) -> tuple[int, int, int, float, str]:
             parts = feat_key.split("|")
             is_prio = 0 if any(p in prio_set for p in parts) else 1
             tools_map = feature_metrics[feat_key]
+            has_disc = 0 if any(t in _discriminating_tools for t in tools_map) else 1
             n_tools = len(tools_map)
             strength = 0.0
             for tdata in tools_map.values():
@@ -325,7 +332,7 @@ class BatchEvidenceStore:
                     val = tdata.get(mk)
                     if isinstance(val, (int, float)):
                         strength = max(strength, abs(float(val)))
-            return (is_prio, -n_tools, -round(strength, 4), feat_key)
+            return (is_prio, has_disc, -n_tools, -round(strength, 4), feat_key)
 
         # Enforce hard char cap on feature_metrics (skipping oversized single items instead of stopping early)
         bounded_features: dict[str, dict[str, Any]] = {}

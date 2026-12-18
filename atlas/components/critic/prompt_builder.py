@@ -1,44 +1,98 @@
-"""Prompt assembly for the Phase 3A Critic component."""
+"""Prompt assembly for the Phase 3A Critic component (v3 LLM-as-a-Judge)."""
 
 from __future__ import annotations
 
 import json
 from typing import Any
 
-from atlas.components.critic.contracts import MAX_CRITIC_OBSERVATIONS
+from atlas.components.critic.contracts import (
+    MAX_CRITIC_DIRECTIVES,
+    VALID_ACTIONS_BY_MODULE,
+    VALID_CLAIM_STATUSES,
+    VALID_OVERALL_AUDIT_VERDICTS,
+    VALID_REPORT_ACTIONS,
+    VALID_ROUND_VERDICTS,
+    VALID_RUBRIC_AXES,
+    VALID_RUBRIC_VERDICTS,
+)
 
 
-PROMPT_VERSION = "phase3a.critic.prompt.v2"
+PROMPT_VERSION = "phase3a.critic.prompt.v3"
 
 
 def _json_block(payload: Any) -> str:
-    return json.dumps(payload, indent=2, ensure_ascii=True)
+    return json.dumps(payload, indent=2, ensure_ascii=True, default=str)
 
 
-def _render_output_contract() -> str:
+def _compact_json_block(payload: Any) -> str:
+    return json.dumps(payload, separators=(",", ":"), ensure_ascii=True, default=str)
+
+
+def _render_inter_round_output_contract() -> str:
     return """
 {
-  "critic_observations": {
-    "batch_id": string,
-    "round_id": string,
-    "critic_observations": [
-      {
-        "observation_id": string,
-        "observation_type": string,
-        "target_module": string,
-        "priority": string,
-        "hypothesis_ids": [string],
-        "rationale": string,
-        "guidance": string,
-        "prompt_snippet": string
-      }
-    ]
-  }
+  "batch_id": string,
+  "round_id": string,
+  "mode": "inter_round",
+  "rubric": {
+    "substantive_progress": { "verdict": "PASS|CONCERN|FAIL", "rationale": string },
+    "epistemic_calibration": { "verdict": "PASS|CONCERN|FAIL", "rationale": string },
+    "inquiry_and_routing": { "verdict": "PASS|CONCERN|FAIL", "rationale": string },
+    "coverage_and_opportunity_cost": { "verdict": "PASS|CONCERN|FAIL", "rationale": string },
+    "closure_discipline": { "verdict": "PASS|CONCERN|FAIL", "rationale": string }
+  },
+  "round_verdict": "CONTINUE|CONVERGED|PLATEAU",
+  "round_verdict_rationale": string,
+  "directives": [
+    {
+      "directive_id": string,
+      "target_module": "hypothesis_ranking|planner|router|state_manager|investigation_analysis|runtime",
+      "action": string,
+      "priority": "high|medium|low",
+      "hypothesis_ids": [string],
+      "tool_names": [string],
+      "feature_names": [string],
+      "cited_refs": [string],
+      "rationale": string,
+      "instruction": string
+    }
+  ],
+  "prior_directive_assessments": [
+    {
+      "directive_id": string,
+      "outcome": "followed_effective|followed_ineffective|partially_followed|ignored|overridden_justified",
+      "note": string
+    }
+  ]
 }
 """
 
+
+def _render_final_audit_output_contract() -> str:
+    return """
+{
+  "batch_id": string,
+  "round_id": string,
+  "mode": "final_audit",
+  "overall_audit_verdict": "SOLID|NEEDS_CAVEATS|WEAK",
+  "overall_rationale": string,
+  "claim_verification_ledger": [
+    {
+      "claim_id": string,
+      "hypothesis_id": string,
+      "finding_excerpt": string,
+      "status": "VERIFIED|QUALIFIED|CONTESTED|UNSUPPORTED",
+      "cited_refs": [string],
+      "caveat_or_reason": string,
+      "report_action": "include|include_with_caveat|move_to_unverified|exclude"
+    }
+  ],
+  "unaddressed_blind_spots": [string]
+}
+"""
+
+
 def _compact_active_gaps(active_hypothesis_gaps: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Keep up to 3 open gaps per hypothesis with bounded string lengths."""
     compacted: list[dict[str, Any]] = []
     for item in active_hypothesis_gaps or []:
         if not isinstance(item, dict):
@@ -46,12 +100,84 @@ def _compact_active_gaps(active_hypothesis_gaps: list[dict[str, Any]]) -> list[d
         hypothesis_id = str(item.get("hypothesis_id") or "").strip()
         gaps = [
             (str(g)[:217] + "...") if len(str(g)) > 220 else str(g)
-            for g in (item.get("open_gaps") or [])[:3]
+            for g in (item.get("open_gaps") or [])[:4]
             if str(g or "").strip()
         ]
         if hypothesis_id and gaps:
             compacted.append({"hypothesis_id": hypothesis_id, "open_gaps": gaps})
     return compacted
+
+
+def build_final_audit_critic_prompt(
+    *,
+    batch_id: str,
+    round_id: str,
+    critic_dossier: dict[str, Any],
+    repair_note: str | None = None,
+    prior_response: str | None = None,
+) -> str:
+    """Build the single-shot Final-Round Pre-Report Judge prompt."""
+    sections = [
+        "ROLE:",
+        "You are Critic running in FINAL-ROUND PRE-REPORT AUDIT mode (independent, skeptical LLM-as-a-judge).",
+        "Before the final partition report is written, audit EVERY material claim across ALL hypotheses against the verified quantitative measurements, class support denominators, contradictions, and partition observability limits.",
+        "",
+        "=== OUTPUT COMPLIANCE ===",
+        "Return exactly one valid JSON object matching the schema below (no markdown, no code fences, no extra fields).",
+        f"batch_id must be '{batch_id}', round_id must be '{round_id}', mode must be 'final_audit'.",
+        "",
+        "WHAT TO CHECK:",
+        "- Does each finding align with VERIFIED_METRICS_DIGEST and actual class_support denominators?",
+        "- Are small-support classes (e.g. n < 50), single-class partitions, or raw-vs-deduplicated discrepancies properly qualified?",
+        "- Are preserved_contradictions ignored or smoothed over in the hypothesis summary or findings?",
+        "- Are causal or cross-partition generalization claims stated as facts without support?",
+        "- Are there obvious dataset-level smells or regions left unexamined (list in unaddressed_blind_spots)?",
+        "",
+        "CLAIM STATUS & REPORT ACTION RULES:",
+        f"- overall_audit_verdict: {sorted(VALID_OVERALL_AUDIT_VERDICTS)}",
+        f"- claim status: {sorted(VALID_CLAIM_STATUSES)}",
+        f"- report_action: {sorted(VALID_REPORT_ACTIONS)}",
+        "  * VERIFIED -> include",
+        "  * QUALIFIED -> include_with_caveat (state exact caveat/denominator in caveat_or_reason)",
+        "  * CONTESTED -> move_to_unverified or include_with_caveat (explain the unresolved contradiction)",
+        "  * UNSUPPORTED -> move_to_unverified or exclude (explain what is missing or contradicted)",
+        "- Only cite hypothesis_ids, evidence_refs, or call_ids visible in the dossier.",
+        "",
+        "WORLD_AND_BUDGET:",
+        _json_block(critic_dossier.get("world_and_budget") or {}),
+        "",
+        "ALL_HYPOTHESES (final state):",
+        _compact_json_block(critic_dossier.get("all_hypotheses") or []),
+        "",
+        "CUMULATIVE_COVERAGE_AND_MEMORY:",
+        _json_block(critic_dossier.get("cumulative_coverage_and_memory") or {}),
+        "",
+        "VERIFIED_METRICS_DIGEST:",
+        _compact_json_block(critic_dossier.get("verified_metrics_digest") or {}),
+        "",
+    ]
+    if critic_dossier.get("global_aggregation_summary"):
+        sections.extend([
+            "GLOBAL_AGGREGATION_SUMMARY:",
+            _json_block(critic_dossier["global_aggregation_summary"]),
+            "",
+        ])
+    sections.extend([
+        "OUTPUT CONTRACT:",
+        _render_final_audit_output_contract(),
+    ])
+    if repair_note:
+        sections.extend([
+            "",
+            "=== REPAIR NOTE ===",
+            repair_note,
+        ])
+        if prior_response:
+            sections.extend([
+                "PREVIOUS INVALID RESPONSE:",
+                prior_response[:4000],
+            ])
+    return "\n".join(sections).strip() + "\n"
 
 
 def build_critic_prompt(
@@ -66,194 +192,139 @@ def build_critic_prompt(
     investigation_outcomes: list[dict[str, Any]],
     active_hypothesis_gaps: list[dict[str, Any]],
     process_coverage_summary: dict[str, Any] | None = None,
+    critic_dossier: dict[str, Any] | None = None,
+    critic_mode: str | None = None,
+    repair_note: str | None = None,
+    prior_response: str | None = None,
 ) -> str:
+    """Build the single-shot Critic LLM-as-a-judge prompt."""
+    dossier = dict(critic_dossier or {})
+    mode = critic_mode or str(dossier.get("mode") or "inter_round").strip() or "inter_round"
+    if mode == "final_audit":
+        return build_final_audit_critic_prompt(
+            batch_id=batch_id,
+            round_id=round_id,
+            critic_dossier=dossier,
+            repair_note=repair_note,
+            prior_response=prior_response,
+        )
+
+    actions_map = {k: sorted(v) for k, v in sorted(VALID_ACTIONS_BY_MODULE.items())}
     sections = [
         "ROLE:",
-        "You are Critic. Review investigation behavior and process balance, not hypothesis truth.",
+        "You are Critic, an independent, skeptical LLM-as-a-judge overseeing an autonomous NIDS dataset audit.",
+        "Evaluate BOTH (a) investigation process & routing quality and (b) epistemic calibration of claims against verified metrics.",
+        "Do NOT be polite or vague. Name specific hypothesis IDs, tools, features, tasks, and evidence refs.",
+        "Do NOT mutate canonical state directly; instead emit structured, evidence-grounded directives.",
         "",
         "=== OUTPUT COMPLIANCE ===",
         "Return exactly one valid JSON object matching the schema below (no markdown, no code fences, no extra fields).",
-        "Use ONLY allowed enum values for observation_type and target_module, and only visible hypothesis_ids.",
+        f"batch_id must be '{batch_id}', round_id must be '{round_id}', mode must be 'inter_round'.",
+        f"Return at most {MAX_CRITIC_DIRECTIVES} directives (prefer 1-4 sharp, high-value directives over noisy filler; return [] if the round was strong).",
         "",
-        "You observe how the investigation process unfolded across rounds: what was selected, what was ignored,",
-        "what produced new findings vs resolved gaps, and where worker/tool effort concentrated.",
+        "=== QUALITATIVE RUBRIC (5 AXES) ===",
+        f"Grade each axis as one of {sorted(VALID_RUBRIC_VERDICTS)} with a concise, evidence-backed rationale:",
+        "1. substantive_progress: Compare prior vs current summary, status, open_gaps, and new_findings side by side. Did this round yield genuinely new understanding, or mostly restate/pad findings and reword the same gaps?",
+        "2. epistemic_calibration: Compare new_findings and preserved_contradictions against VERIFIED_METRICS_DIGEST and class_support. Are claims proportional to evidence, or are there overclaims, small-support issues, missing raw-vs-dedup caveats, or ignored contradictions?",
+        "3. inquiry_and_routing: Trace Plan (incl. router_constraints) -> Router (worker_tasks) -> Execution trace -> State delta. Did Planner specify discriminating checks? Did Router respect router_constraints, assign the needed allowed_actions, and avoid overly broad/duplicate tasks? Did workers execute cleanly or loop/error on cached/descriptive calls?",
+        "4. coverage_and_opportunity_cost: Given cumulative coverage and rounds_remaining, is effort missing a higher-value hypothesis, semantic region, or untouched dataset-level check (e.g. duplication_analysis, row_order_leakage_analysis)? Are two hypotheses duplicating each other?",
+        "5. closure_discipline: Are any hypotheses empirically settled or blocked by tabular observability limits (e.g. needing PCAPs, timestamps, or external splits) and ready to close? Respect single-class partitions (do NOT demand supervised tools when is_single_class is true).",
         "",
-        "CRITICAL: Your primary sources of critique are investigation_history, ranking_history,",
-        "investigation_outcomes, ACTIVE_HYPOTHESIS_GAPS, and SELECTION_AND_TOOL_COVERAGE.",
-        "Do NOT generate observations that merely restate an open gap.",
+        "=== TARGET MODULE RESPONSIBILITIES & STEERING PRIORITY ===",
+        "- hypothesis_ranking (PRIMARY LEVER): Owns WHICH hypotheses get investigated next round (prioritize, deprioritize, rotate_in, keep_active). Do NOT put tool-level constraints (e.g. 'do not repeat duplication_analysis' or 'use conditional_feature_analysis') inside hypothesis_ranking directives — Ranking cannot control tools.",
+        "- planner (CRITICAL ONLY — only 'high' priority directives are forwarded!): Emit ONLY for critical strategic/tool flaws (e.g. repeating an already-run dataset check like duplication_analysis, repeated descriptive-only loops ignoring a decisive discriminator, missing dataset-level check, overlapping hypotheses). Lower-priority planner directives are filtered out to avoid micro-management.",
+        "- router (CRITICAL ONLY — only 'high' priority directives are forwarded!): Emit ONLY for critical routing bugs (e.g. ignoring Planner's router_constraints, omitting allowed_actions required by a key_check, collapsing sibling tasks onto one ref, or repeating already-cached checks). Lower-priority router directives will be filtered out.",
+        "- state_manager: Target when a hypothesis is ready for closure review (supported / refuted / closed_partial / uncertain_unobservable), needs status calibration, dropped a contradiction, or has redundant gaps.",
+        "- investigation_analysis: Target ONLY to reframe, split, or merge malformed hypotheses.",
+        "- runtime: High-impact controls executed by the orchestrator (cooldown_hypothesis, reserve_rotation_slot, stop_early). EVERY runtime directive MUST include at least one valid cited_ref (call_id, evidence_ref, or hypothesis_id) or it will be dropped.",
         "",
-        "The question you answer is:",
-        '"What did the investigation process do, what did it ignore, what did it learn,',
-        'and what behavioral guidance might improve the next round?"',
+        "=== ALLOWED ENUMS ===",
+        _json_block({
+            "rubric_axes": list(VALID_RUBRIC_AXES),
+            "rubric_verdicts": sorted(VALID_RUBRIC_VERDICTS),
+            "round_verdicts": sorted(VALID_ROUND_VERDICTS),
+            "actions_by_target_module": actions_map,
+        }),
         "",
-        "ARCHITECTURAL_BOUNDARIES:",
-        f"Return at most {MAX_CRITIC_OBSERVATIONS} critic_observations items.",
-        "Observations must be about investigation behavior, not hypothesis content.",
-        "Do not mutate canonical state, do not rerank, do not replan,",
-        "do not reroute, and do not issue direct execution commands.",
+        "SINGLE-ROUND & DISABLED-TOOL RULES:",
+        "- Never recommend a tool listed in disabled_tools.",
+        "- If is_single_class is true, do not recommend supervised class-comparison tools (shortcut_analysis, conditional_feature_analysis, wasserstein, distribution_analysis for class shift).",
+        "- If only 1 round has run, do not claim multi-round stagnation or neglect from non-selection alone; still evaluate epistemic calibration, plan/routing quality, and single-round progress.",
+        "- For each directive, instruction MUST name the concrete hypothesis/tool/feature directly (do NOT drop IDs into vague prose).",
+        "- If PRIOR_CRITIC_LEDGER contains prior directives, populate prior_directive_assessments for each one; otherwise return [].",
         "",
-        "TASK:",
-        _json_block(
-            {
-                "batch_id": batch_id,
-                "round_id": round_id,
-                "critic_input_min": critic_input_min,
-            }
-        ),
-        "",
-        "SEMANTIC_LANDSCAPE:",
-        "Compressed structural regions only (id, kind, status).",
-        "Use this to understand what investigation regions exist, not their analytical details.",
-        _json_block(semantic_landscape_summary),
-        "",
-        "HYPOTHESIS_UNIVERSE:",
-        "Lightweight registry of all hypotheses (id, status, one_line_summary only).",
-        "Use this to understand the investigation space without consuming full state.",
-        _json_block(hypothesis_universe),
-        "",
-        "INVESTIGATION_HISTORY (PRIMARY):",
-        "Cumulative round selections and state versions so far.",
-        _json_block(investigation_history),
-        "",
-        "RANKING_HISTORY (PRIMARY):",
-        "Candidates vs selected hypotheses per round across the batch so far.",
-        _json_block(ranking_history),
-        "",
-        "INVESTIGATION_OUTCOMES (PRIMARY):",
-        "Per-round deltas produced this round (revision_delta, new_findings_count, resolved_gaps_count).",
-        _json_block(investigation_outcomes),
-        "",
-        "ACTIVE_HYPOTHESIS_GAPS:",
-        "Open uncertainties per unresolved hypothesis (bounded). Use to check whether gaps match feasible checks or reflect repeated non-closure.",
-        _json_block(_compact_active_gaps(active_hypothesis_gaps)),
+        "WORLD_AND_BUDGET:",
+        _json_block(dossier.get("world_and_budget") or {}),
         "",
     ]
-    if process_coverage_summary:
+
+    prior_ledger = dossier.get("prior_critic_ledger")
+    if prior_ledger:
         sections.extend([
-            "SELECTION_AND_TOOL_COVERAGE:",
-            "Cumulative selection frequency, never-selected hypotheses, tool counts, unused admitted tools, and most-touched features.",
-            _json_block(process_coverage_summary),
+            "PRIOR_CRITIC_LEDGER:",
+            _json_block(prior_ledger),
             "",
         ])
+
     sections.extend([
-        "OBSERVATION QUALITY RULES:",
+        "SELECTED_HYPOTHESIS_DOSSIERS (Plan -> Routing -> Execution -> State Delta):",
+        _compact_json_block(dossier.get("selected_hypothesis_dossiers") or []),
         "",
-        "Reject observations that can be produced by simply rewriting an open_gap.",
-        "Example BAD observation (gap restatement):",
-        '"Investigate whether destination port skew reflects attack behavior or sampling artifacts."',
+        "UNSELECTED_AND_CLOSED_UNIVERSE:",
+        _json_block(dossier.get("unselected_and_closed_universe") or {}),
         "",
-        "Example GOOD observation (investigation behavior):",
-        '"The round concentrated effort on already-active hypotheses while several',
-        'unresolved representation-sensitive regions received no direct investigation."',
+        "CUMULATIVE_COVERAGE_AND_MEMORY:",
+        _json_block(dossier.get("cumulative_coverage_and_memory") or {}),
         "",
-        "Prefer observations about:",
-        "- investigation coverage and concentration of effort",
-        "- neglected hypothesis regions or underexplored structural regions",
-        "- unresolved recurring patterns across rounds",
-        "- repeated non-progress (same hypothesis selected, minimal state change)",
-        "- investigation breadth vs depth balance",
-        "- evidence utilization patterns",
-        "- exploration vs validation balance",
-        "- productive active lines that continue to generate substantial state evolution",
+        "VERIFIED_METRICS_DIGEST:",
+        _compact_json_block(dossier.get("verified_metrics_digest") or {}),
         "",
-        "OUTPUT CONTRACT (typed JSON tree — this is the authoritative schema):",
-        _render_output_contract(),
+        "SEMANTIC_LANDSCAPE:",
+        _compact_json_block(semantic_landscape_summary),
         "",
-        "=== FIELD RULES ===",
+        "INVESTIGATION_HISTORY (PRIMARY):",
+        _compact_json_block(investigation_history),
         "",
-        "The validator enforces strict enums.",
-        "",
-        _json_block(
-            {
-                "allowed_observation_types": [
-                    "diminishing_returns",
-                    "exploration_bias",
-                    "high_uncertainty_high_potential",
-                    "investigation_focus",
-                    "investigation_imbalance",
-                    "persistent_unresolved_tension",
-                    "premature_convergence",
-                    "productive_active_line",
-                    "underexplored_hypothesis",
-                    "underexplored_region",
-                    "weak_signal_neglect",
-                ],
-                "allowed_target_modules": [
-                    "planner",
-                    "hypothesis_ranking",
-                    "investigation_analysis",
-                ],
-            }
-        ),
-        "",
-        "Use ONLY values from the enums above.",
-        "Never invent new observation_type values.",
-        "Never invent new target_module values.",
-        "",
-        "INVALID observation_type examples:",
-        "- investigation_focus_narrowness",
-        "- exploration_vs_validation_imbalance",
-        "- neglected_hypothesis_regions",
-        "",
-        "INVALID target_module examples:",
-        "- investigation_history",
-        "- ranking_history",
-        "- investigation_outcomes",
-        "- hypothesis_universe",
-        "- semantic_landscape",
-        "",
-        "target_module refers to the component that should receive the observation.",
-        "target_module does NOT refer to the evidence source.",
-        "",
-        "TARGET MODULE RESPONSIBILITIES (route advice strictly to the module that owns the decision):",
-        "- hypothesis_ranking: Owns which hypotheses get selected next round. Target it for selection concentration, diminishing returns on repeatedly selected hypotheses with resolved_gaps_count=0, or never-selected hypotheses.",
-        "- planner: Owns verification strategy, check design, and router constraints. Target it when workers keep repeating the same features/tools (tool_counts_by_name / top_features_touched skew), ignoring unused_tools, or collecting descriptive findings instead of discriminating checks against open_gaps.",
-        "- investigation_analysis: Owns initial hypothesis framing/reformulation ONLY. Do NOT target investigation_analysis for hypothesis selection/rotation, stopping repetition, gap closure, or tool diversity.",
-        "",
-        "rationale must be <= 250 characters.",
-        "prompt_snippet must be <= 180 characters.",
-        "",
-        "If only one round exists:",
-        "- Do not claim recurring patterns.",
-        "- Do not claim repeated selections.",
-        "- Do not claim multi-round stagnation.",
-        "- Restrict observations to evidence visible in the current round.",
-        "",
-        "INVESTIGATION BUDGET CONTEXT:",
-        "Each round intentionally investigates only a subset of available hypotheses.",
-        "Selecting approximately 3 hypotheses from a pool of around 10 candidates is normal system behavior.",
-        "Non-selection alone is NOT evidence of neglect, underexploration, exploration bias, or investigation imbalance.",
-        "Do not generate underexplored_hypothesis, underexplored_region, exploration_bias, or investigation_imbalance observations",
-        "unless evidence exists beyond normal budget constraints.",
-        "",
-        "For a single round:",
-        "- Do not infer neglect from non-selection alone.",
-        "- Do not infer underexploration from non-selection alone.",
-        "- Do not infer exploration bias from non-selection alone.",
-        "- Do not assume unselected hypotheses deserved selection.",
-        "- Treat unselected hypotheses as a normal consequence of limited investigation budget.",
-        "",
-        "Coverage-related observations require stronger evidence such as:",
-        "- repeated exclusion across multiple rounds",
-        "- persistent selection concentration across multiple rounds",
-        "- systematic preference patterns across multiple rounds",
-        "- clear opportunity-cost signals visible beyond a single round",
-        "",
-        "If only one round exists, prefer no observation over a weak coverage observation.",
-        "",
-        "CRITICAL SINGLE-ROUND RULE:",
-        "In a single round, the existence of unselected hypotheses is expected and MUST NOT by itself justify an underexplored_hypothesis, underexplored_region, exploration_bias, or investigation_imbalance observation.",
-        "",
-        "OUTPUT_RULES:",
-        "Return exactly one JSON object.",
-        "Return ONLY JSON.",
-        "Do not wrap JSON in markdown.",
-        "Do not include explanations before or after JSON.",
-        "Every critic_observations item must include observation_id, observation_type, target_module, priority, hypothesis_ids, rationale, guidance, and prompt_snippet.",
-        "Use only hypothesis_ids and evidence references that are visible in the provided data.",
-        "guidance is inspection-friendly; prompt_snippet must be short enough to append",
-        "directly to future module prompts (<= 180 chars, single sentence, advisory).",
-        "Do not claim truth authority over hypotheses.",
     ])
+
+    if not dossier.get("selected_hypothesis_dossiers"):
+        sections.extend([
+            "RANKING_HISTORY (PRIMARY):",
+            _compact_json_block(ranking_history),
+            "",
+            "ACTIVE_HYPOTHESIS_GAPS:",
+            _compact_json_block(_compact_active_gaps(active_hypothesis_gaps)),
+            "",
+        ])
+    elif active_hypothesis_gaps:
+        sections.extend([
+            "ACTIVE_HYPOTHESIS_GAPS:",
+            _compact_json_block(_compact_active_gaps(active_hypothesis_gaps)),
+            "",
+        ])
+
+    if process_coverage_summary and not dossier.get("cumulative_coverage_and_memory"):
+        sections.extend([
+            "SELECTION_AND_TOOL_COVERAGE:",
+            _compact_json_block(process_coverage_summary),
+            "",
+        ])
+
+    sections.extend([
+        "OUTPUT CONTRACT:",
+        _render_inter_round_output_contract(),
+    ])
+
+    if repair_note:
+        sections.extend([
+            "",
+            "=== REPAIR NOTE ===",
+            repair_note,
+        ])
+        if prior_response:
+            sections.extend([
+                "PREVIOUS INVALID RESPONSE:",
+                prior_response[:4000],
+            ])
 
     return "\n".join(sections).strip() + "\n"

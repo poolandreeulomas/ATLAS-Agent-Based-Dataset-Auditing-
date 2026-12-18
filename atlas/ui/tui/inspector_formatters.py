@@ -65,8 +65,28 @@ STAGE_GUIDES: dict[str, tuple[str, str]] = {
         "Check state_delta_record to verify new evidence was appended cleanly without erasing prior rounds.",
     ),
     "critic": (
-        "Stage 9 — Evaluates round-over-round progress, coverage, and module behavior to judge whether the audit has converged or needs another round.",
-        "Check critic observations and stopping recommendations, especially if a run stopped early or kept looping.",
+        "Stage 9 — Independent LLM-as-a-judge evaluating round progress, epistemic calibration, routing quality, coverage, and closure discipline — plus a final-round Pre-Report Claim Verification Ledger.",
+        "Inspect the 5-axis rubric, directives (only high-priority reach Planner/Router), critic_dossier inputs, and final-round claim verification ledger.",
+    ),
+    "final_batch_report": (
+        "Report Stage — Generates a human-readable, traceable Markdown partition audit report from the final canonical state and verified quantitative digest.",
+        "Switch to [1] Report to read the rendered Markdown, and check [4] Prompt & Raw to confirm the Claim Verification Ledger was supplied.",
+    ),
+    "partition_memory": (
+        "Dataset Stage — Extracts a compact, structured partition memory record from a completed partition audit for cross-partition synthesis.",
+        "Check that major flaws, evidence references, and scope limitations were accurately compressed without inventing findings.",
+    ),
+    "coverage_builder": (
+        "Dataset Stage — Deterministic aggregator computing cross-partition flaw coverage and shared structural patterns across partition memories.",
+        "Check [2] Output to inspect how findings cluster across partitions and confirm no partition was silently dropped.",
+    ),
+    "dataset_merger": (
+        "Dataset Stage — Synthesizes a unified multi-partition dataset audit report (JSON + Markdown) from coverage and partition memories.",
+        "Switch to [1] Report to read the unified Markdown report and [2] Output JSON for the structured schema.",
+    ),
+    "tools": (
+        "Deterministic Tools — Read-only Python statistical checks executed directly on the raw CSV partition (zero LLM hallucination).",
+        "Inspect [1] Inputs for exact parameters, [2] Output for computed metrics and signals, and [3] Validation for schema/status checks.",
     ),
     "frozen_snapshot": (
         "Read-only copy of the canonical batch state captured at the exact start of this round so every component sees the same baseline.",
@@ -142,6 +162,15 @@ WORKER_SUBVIEWS: list[tuple[str, str]] = [
     ("7", "Technical"),
 ]
 
+REPORT_SUBVIEWS: list[tuple[str, str]] = [
+    ("0", "Summary"),
+    ("1", "Report"),
+    ("2", "Output JSON"),
+    ("3", "Validation"),
+    ("4", "Prompt & Raw"),
+    ("5", "Technical"),
+]
+
 
 def get_stage_guide(guide_key: str) -> tuple[str, str]:
     """Return (what_it_does, what_to_check) for a tree node."""
@@ -152,6 +181,8 @@ def get_component_subviews(component_kind: str) -> list[tuple[str, str]]:
     """Return the exact classic-CLI-aligned sub-view tabs for a component kind."""
     if component_kind == "worker":
         return list(WORKER_SUBVIEWS)
+    if component_kind in {"final_batch_report", "dataset_merger"}:
+        return list(REPORT_SUBVIEWS)
     return list(STANDARD_SUBVIEWS)
 
 
@@ -538,14 +569,20 @@ def _extract_standard_payloads(
             ],
         }
 
-    cr = dict(getattr(ctx, "component_run", {}) or {})
-    validation = dict(getattr(ctx, "validation_report", {}) or {})
-    metrics = dict(getattr(ctx, "runtime_metrics", {}) or {})
-    replay = dict(getattr(ctx, "replay_metadata", {}) or {})
-    paths = dict(getattr(ctx, "artifact_paths", {}) or {})
-    prompt = str(getattr(ctx, "prompt_text", "") or "")
-    raw = str(getattr(ctx, "raw_response_text", "") or "")
+    def _fget(obj: Any, key: str, default: Any = None) -> Any:
+        if isinstance(obj, dict):
+            return obj.get(key, default)
+        return getattr(obj, key, default)
+
+    cr = dict(_fget(ctx, "component_run", {}) or {})
+    validation = dict(_fget(ctx, "validation_report", {}) or {})
+    metrics = dict(_fget(ctx, "runtime_metrics", {}) or _fget(ctx, "tool_metrics", {}) or {})
+    replay = dict(_fget(ctx, "replay_metadata", {}) or {})
+    paths = dict(_fget(ctx, "artifact_paths", {}) or {})
+    prompt = str(_fget(ctx, "prompt_text", "") or _fget(ctx, "rendered_prompt", "") or "")
+    raw = str(_fget(ctx, "raw_response_text", "") or _fget(ctx, "raw_response", "") or "")
     extra: list[tuple[str, str]] = []
+    report_markdown = ""
 
     if component_kind == "semantic_extraction":
         inputs = {
@@ -627,13 +664,74 @@ def _extract_standard_payloads(
             "state_update_result": getattr(ctx, "state_update_result", {}),
         }
     elif component_kind == "critic":
+        dossier = dict(_fget(ctx, "critic_dossier", {}) or {})
         inputs = {
-            "critic_input_min": getattr(ctx, "critic_input_min", {}),
-            "refined_state_summary": getattr(ctx, "refined_state_summary", {}),
-            "module_behavior_summaries": getattr(ctx, "module_behavior_summaries", []),
-            "process_signal_summary": getattr(ctx, "process_signal_summary", {}),
+            "critic_input_min": _fget(ctx, "critic_input_min", {}),
+            "critic_dossier": dossier,
+            "refined_state_summary": _fget(ctx, "refined_state_summary", {}),
+            "module_behavior_summaries": _fget(ctx, "module_behavior_summaries", []),
+            "process_signal_summary": _fget(ctx, "process_signal_summary", {}),
         }
-        output = getattr(ctx, "critic_observations_payload", {})
+        output = dict(
+            _fget(ctx, "critic_observations_payload", {})
+            or _fget(ctx, "critic_observations", {})
+            or {}
+        )
+        mode = str(output.get("mode") or cr.get("mode") or "legacy_v2")
+        extra.append(("mode", mode))
+        extra.append(("schema_version", str(cr.get("schema_version") or output.get("schema_version") or "—")))
+        if metrics.get("retries_used") is not None:
+            extra.append(("retries_used", str(metrics.get("retries_used"))))
+        if mode == "inter_round":
+            extra.append(("round_verdict", str(output.get("round_verdict") or "—")))
+            extra.append(("directives", str(len(output.get("directives") or []))))
+            rubric = output.get("rubric") or {}
+            if isinstance(rubric, dict) and rubric:
+                counts = {
+                    v: sum(1 for e in rubric.values() if isinstance(e, dict) and e.get("verdict") == v)
+                    for v in ("PASS", "CONCERN", "FAIL")
+                }
+                extra.append(("rubric", f"PASS={counts['PASS']} CONCERN={counts['CONCERN']} FAIL={counts['FAIL']}"))
+        elif mode == "final_audit":
+            extra.append(("overall_audit_verdict", str(output.get("overall_audit_verdict") or "—")))
+            ledger = output.get("claim_verification_ledger") or []
+            if isinstance(ledger, list):
+                extra.append(("claims_audited", str(len(ledger))))
+                cc = {
+                    s: sum(1 for c in ledger if isinstance(c, dict) and c.get("status") == s)
+                    for s in ("VERIFIED", "QUALIFIED", "CONTESTED", "UNSUPPORTED")
+                }
+                extra.append(("claim_counts", " ".join(f"{k}={v}" for k, v in cc.items())))
+    elif component_kind == "tools":
+        inputs = {
+            "tool_call_request": _fget(ctx, "tool_call_request", {}),
+            "tool_capability_record": _fget(ctx, "tool_capability_record", {}),
+            "normalized_inputs": _fget(ctx, "normalized_inputs", {}),
+        }
+        output = {
+            "parsed_output": _fget(ctx, "parsed_output", {}),
+            "raw_tool_output": _fget(ctx, "raw_tool_output", {}),
+        }
+        extra.append(("tool_name", str(cr.get("tool_name") or (inputs["tool_call_request"] or {}).get("tool_name") or "—")))
+        extra.append(("cache_hit", str(bool((_fget(ctx, "cache_record") or {}).get("cache_hit", False)))))
+    elif component_kind == "final_batch_report":
+        report_markdown = str(_fget(ctx, "report_markdown", "") or "")
+        inputs = {"component_run": cr}
+        output = {"report_chars": len(report_markdown), "report_path": paths.get("report_path", "")}
+        extra.append(("report_chars", f"{len(report_markdown):,}"))
+    elif component_kind == "dataset_merger":
+        report_markdown = str(_fget(ctx, "report_markdown", "") or "")
+        inputs = {"component_run": cr}
+        output = dict(_fget(ctx, "report_json", {}) or {})
+        extra.append(("report_chars", f"{len(report_markdown):,}"))
+    elif component_kind == "partition_memory":
+        inputs = {"component_run": cr}
+        output = dict(_fget(ctx, "partition_memory", {}) or {})
+        extra.append(("partition", str(output.get("partition_name") or cr.get("partition_name") or "—")))
+    elif component_kind == "coverage_builder":
+        inputs = {"component_run": cr}
+        output = dict(_fget(ctx, "dataset_memory", {}) or {})
+        extra.append(("dataset", str(output.get("dataset_name") or cr.get("dataset_name") or "—")))
     else:
         inputs = {}
         output = {}
@@ -649,7 +747,82 @@ def _extract_standard_payloads(
         "replay": replay,
         "paths": paths,
         "extra_summary": extra,
+        "report_markdown": report_markdown,
     }
+
+
+def _render_critic_v3_overview(output: dict[str, Any]) -> str:
+    """Render readable Markdown tables for Critic v3 inter_round or final_audit payloads."""
+    if not isinstance(output, dict):
+        return ""
+    mode = str(output.get("mode") or "").strip()
+    lines: list[str] = []
+    if mode == "inter_round":
+        rv = str(output.get("round_verdict") or "—")
+        rv_rat = str(output.get("round_verdict_rationale") or "").strip()
+        lines.append(f"## Round Verdict: `{rv}`")
+        if rv_rat:
+            lines.append(f"> {rv_rat}")
+        rubric = output.get("rubric") or {}
+        if isinstance(rubric, dict) and rubric:
+            lines.extend(["", "## 5-Axis Rubric", "", "| Axis | Verdict | Rationale |", "| :--- | :--- | :--- |"])
+            for axis, entry in rubric.items():
+                if not isinstance(entry, dict):
+                    continue
+                v = str(entry.get("verdict") or "—")
+                r = str(entry.get("rationale") or "").replace("|", "\\|").replace("\n", " ")
+                lines.append(f"| `{axis}` | **{v}** | {r} |")
+        directives = [d for d in (output.get("directives") or []) if isinstance(d, dict)]
+        lines.extend(["", f"## Directives ({len(directives)})", ""])
+        if not directives:
+            lines.append("*(No directives emitted this round.)*")
+        for d in directives:
+            did = str(d.get("directive_id") or "")
+            prio = str(d.get("priority") or "").upper()
+            tgt = str(d.get("target_module") or "")
+            act = str(d.get("action") or "")
+            instr = str(d.get("instruction") or "")
+            rat = str(d.get("rationale") or "")
+            refs = ", ".join(str(r) for r in (d.get("cited_refs") or []))
+            hids = ", ".join(str(h) for h in (d.get("hypothesis_ids") or []))
+            meta_bits = [b for b in (f"hyp: `{hids}`" if hids else "", f"refs: `{refs}`" if refs else "") if b]
+            meta = f" ({' · '.join(meta_bits)})" if meta_bits else ""
+            lines.append(f"- **`[{did} | {prio}]` `{tgt}.{act}`**{meta}: {instr}")
+            if rat:
+                lines.append(f"  - *Why:* {rat}")
+        assessments = [a for a in (output.get("prior_directive_assessments") or []) if isinstance(a, dict)]
+        if assessments:
+            lines.extend(["", "## Prior Directive Assessments", "", "| Directive | Outcome | Note |", "| :--- | :--- | :--- |"])
+            for a in assessments:
+                lines.append(
+                    f"| `{a.get('directive_id', '')}` | `{a.get('outcome', '')}` | "
+                    f"{str(a.get('note', '')).replace('|', '\\|')} |"
+                )
+    elif mode == "final_audit":
+        ov = str(output.get("overall_audit_verdict") or "—")
+        ov_rat = str(output.get("overall_rationale") or "").strip()
+        lines.append(f"## Final Audit Verdict: `{ov}`")
+        if ov_rat:
+            lines.append(f"> {ov_rat}")
+        ledger = [c for c in (output.get("claim_verification_ledger") or []) if isinstance(c, dict)]
+        lines.extend(["", f"## Claim Verification Ledger ({len(ledger)})", ""])
+        if not ledger:
+            lines.append("*(No claims listed in ledger.)*")
+        else:
+            lines.extend(["| Claim | Hyp | Status | Action | Excerpt & Caveat |", "| :--- | :--- | :--- | :--- | :--- |"])
+            for c in ledger:
+                exc = str(c.get("finding_excerpt") or "").replace("|", "\\|").replace("\n", " ")
+                cav = str(c.get("caveat_or_reason") or "").replace("|", "\\|").replace("\n", " ")
+                lines.append(
+                    f"| `{c.get('claim_id', '')}` | `{c.get('hypothesis_id', '')}` | "
+                    f"**{c.get('status', '')}** | `{c.get('report_action', '')}` | {exc} *(Note: {cav})* |"
+                )
+        blind = [str(b).strip() for b in (output.get("unaddressed_blind_spots") or []) if str(b or "").strip()]
+        if blind:
+            lines.extend(["", "## Unaddressed Blind Spots", ""])
+            for b in blind:
+                lines.append(f"- {b}")
+    return "\n".join(lines).strip()
 
 
 def render_worker_step_md(task_id: str, trace: WorkerStepTrace, *, full_text: bool = False) -> str:
@@ -930,15 +1103,27 @@ def render_component_subview(
             render_validation_banner(validation),
             "",
             _kv_table(pairs),
-            "",
-            "*Switch tabs `1`–`5` above to inspect Inputs, Parsed Output, Validation Report, exact Prompt & Raw LLM Response, or Technical Details.*",
         ]
+        if component_kind == "critic":
+            critic_md = _render_critic_v3_overview(data["output"])
+            if critic_md:
+                parts.extend(["", critic_md])
+        parts.extend([
+            "",
+            "*Switch tabs `1`–`5` above to inspect Inputs/Report, Parsed Output, Validation Report, exact Prompt & Raw LLM Response, or Technical Details.*",
+        ])
         return "\n".join(parts)
 
     if subview_key == "1":
+        if component_kind in {"final_batch_report", "dataset_merger"} and data.get("report_markdown"):
+            return f"# {title} — [1] Rendered Report\n\n{data['report_markdown']}"
         return f"# {title} — [1] Inputs\n\n{format_json_block(data['inputs'], full_text=full_text)}"
 
     if subview_key == "2":
+        if component_kind == "critic":
+            critic_md = _render_critic_v3_overview(data["output"])
+            if critic_md:
+                return f"# {title} — [2] Parsed Output\n\n{critic_md}\n\n## Raw JSON\n\n{format_json_block(data['output'], full_text=full_text)}"
         return f"# {title} — [2] Parsed Output\n\n{format_json_block(data['output'], full_text=full_text)}"
 
     if subview_key == "3":

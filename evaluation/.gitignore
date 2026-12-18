@@ -31,6 +31,14 @@ outputs/
 reproducibility/
 
 # =============================================================================
+# Third-Party / Fetched Baseline Code & Local Environments
+# =============================================================================
+# Fetched verbatim via baselines/flood_et_al/fetch_upstream.py (no upstream LICENSE).
+baselines/flood_et_al/upstream/
+baselines/flood_et_al/.venv/
+baselines/*/.venv/
+
+# =============================================================================
 # Python Bytecode Cache
 # =============================================================================
 __pycache__/

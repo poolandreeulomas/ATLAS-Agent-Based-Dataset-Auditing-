@@ -381,7 +381,7 @@ class DebuggingComponentsScreen(AtlasScreen):
         "critic": "_critic_menu",
         "tools": "_tools_menu",
         "final_batch_report": "_final_batch_report_menu",
-        "partition_memory": "_partition_memory_extractor_menu",
+        "partition_memory": "_partition_memory_menu",
         "coverage_builder": "_coverage_builder_menu",
         "dataset_merger": "_dataset_merger_menu",
         "dataset_runtime": "_dataset_runtime_menu",
@@ -393,13 +393,14 @@ class DebuggingComponentsScreen(AtlasScreen):
             ActionItem("investigation_analysis", "2", "Investigation Analysis", "Formulate competing hypotheses.", tag="STAGE 02"),
             ActionItem("hypothesis_ranking", "3", "Hypothesis Ranking", "Prioritize leads by value of information.", tag="STAGE 03"),
             None,
-            ActionItem("planner", "4", "Planner", "Build strategic investigation plans.", tag="STAGE 04"),
+            ActionItem("planner", "4", "Planner", "Build strategic investigation plans & router constraints.", tag="STAGE 04"),
             ActionItem("router", "5", "Router", "Decompose plans into bounded worker tasks.", tag="STAGE 05"),
             ActionItem("worker", "6", "Worker Agent", "ReAct exploration with deterministic tools.", tag="STAGE 06"),
             None,
             ActionItem("aggregation", "7", "Aggregation", "Synthesize findings preserving contradictions.", tag="SYNTHESIS"),
+            ActionItem("inter_hypothesis_aggregation", "I", "Inter-Hypothesis Aggregation", "Round-level cross-hypothesis aggregation & provenance.", tag="SYNTHESIS"),
             ActionItem("state_manager", "8", "State Manager", "Append-oriented canonical memory.", tag="STATE"),
-            ActionItem("critic", "9", "Critic", "Evaluate convergence across rounds.", tag="CRITIC"),
+            ActionItem("critic", "9", "Critic", "LLM-as-a-judge: rubric, routing, directives & final audit.", tag="CRITIC"),
             ActionItem("final_batch_report", "13", "Final Partition Report", "Generate traceable partition report.", tag="REPORT"),
             None,
             ActionItem("partition_memory", "14", "Partition Memory Extractor", "Extract structured partition memory.", tag="DATASET"),
@@ -407,7 +408,7 @@ class DebuggingComponentsScreen(AtlasScreen):
             ActionItem("dataset_merger", "16", "Dataset Merger", "Synthesize unified dataset report.", tag="DATASET"),
             ActionItem("dataset_runtime", "17", "Full Dataset Runtime", "Orchestrate audits across all partitions.", tag="DATASET"),
             None,
-            ActionItem("tools", "11", "Deterministic Tools (13)", "Run or inspect analytical Python tools.", tag="TOOLS"),
+            ActionItem("tools", "11", "Deterministic Tools (13)", "Inspect tool registry or saved analytical runs.", tag="TOOLS"),
             ActionItem("analyze", "12", "Analyze Dataset", "Jump to partition runtime menu.", tag="RUNTIME"),
         ]
 
@@ -440,8 +441,14 @@ class DebuggingComponentsScreen(AtlasScreen):
             pass
 
     def handle_action(self, action_id: str) -> None:
+        from atlas.ui.tui.screens.components import COMPONENT_SPECS
+
         if action_id == "analyze":
             self.atlas_app.push_screen("phase3a_runtime")
+        elif action_id == "dataset_runtime":
+            self.atlas_app.open_dataset_hub()
+        elif action_id in COMPONENT_SPECS:
+            self.atlas_app.open_component_hub(action_id)
         elif action_id in self._METHOD_MAP:
             method_name = self._METHOD_MAP[action_id]
             if hasattr(self.atlas_app.bridge.cli, method_name):

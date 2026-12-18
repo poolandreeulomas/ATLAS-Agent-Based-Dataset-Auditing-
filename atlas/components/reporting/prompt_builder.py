@@ -173,6 +173,7 @@ def build_final_batch_report_prompt(
     additional_findings: list[dict[str, Any]],
     verified_metrics_digest: dict[str, Any] | None = None,
     structural_context: dict[str, Any] | None = None,
+    critic_final_audit: dict[str, Any] | None = None,
 ) -> str:
     """Build the complete report generation prompt.
 
@@ -372,6 +373,43 @@ def build_final_batch_report_prompt(
             f"any concrete top_values / auxiliary_categorical_concentration entries present here.\n"
             f"Never expose raw internal call IDs or tool function names in the prose."
         )
+
+    # Pre-Report Claim Verification Ledger (from Critic final_audit)
+    if isinstance(critic_final_audit, dict) and critic_final_audit:
+        ledger_entries = [
+            item for item in (critic_final_audit.get("claim_verification_ledger") or [])
+            if isinstance(item, dict)
+        ]
+        blind_spots = [
+            str(b).strip() for b in (critic_final_audit.get("unaddressed_blind_spots") or [])
+            if str(b or "").strip()
+        ]
+        if ledger_entries or blind_spots:
+            sanitized_ledger = {
+                "overall_audit_verdict": str(critic_final_audit.get("overall_audit_verdict") or ""),
+                "overall_rationale": str(critic_final_audit.get("overall_rationale") or ""),
+                "claims": [
+                    {
+                        "finding_excerpt": str(c.get("finding_excerpt") or ""),
+                        "status": str(c.get("status") or ""),
+                        "report_action": str(c.get("report_action") or ""),
+                        "caveat_or_reason": str(c.get("caveat_or_reason") or ""),
+                    }
+                    for c in ledger_entries
+                ],
+                "unaddressed_blind_spots": blind_spots,
+            }
+            sections.append(
+                "PRE-REPORT CLAIM VERIFICATION LEDGER (independent pre-report review):\n"
+                f"{_json_block(sanitized_ledger)}\n\n"
+                "Honor each entry's `report_action` strictly:\n"
+                "  - `include`: present normally as a verified finding.\n"
+                "  - `include_with_caveat`: include the exact caveat/denominator from `caveat_or_reason`.\n"
+                "  - `move_to_unverified`: place inside a dedicated 'Unverified or Contested Claims' subsection with its reason.\n"
+                "  - `exclude`: omit from main findings.\n"
+                "Also note any `unaddressed_blind_spots` inside your Limitations / Scope section.\n"
+                "Do NOT expose internal IDs (claim IDs, hypothesis IDs, call IDs) or mention an internal critic agent."
+            )
 
     # Grounding Rules
     sections.append(

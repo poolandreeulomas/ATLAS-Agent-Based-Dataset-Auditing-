@@ -1,1139 +1,592 @@
-ATLAS --- Evaluation Plan
-Version: Working protocol
-Purpose: Define a focused, reproducible evaluation of ATLAS as an
-automated methodology for auditing structural design flaws in NIDS
-benchmark datasets.
-1. Evaluation objectives and scope
-The evaluation is designed to establish whether ATLAS can automatically
-recover structural flaws in NIDS benchmark datasets that have previously
-been identified through substantial manual or analytical investigation;
-whether its architecture contributes measurable value to that task; and
-how its performance depends on the underlying language model and
-operational cost.
-
-The central claim to evaluate is:
-ATLAS can systematically recover literature-documented design flaws
-in NIDS benchmark datasets through an automated, hypothesis-driven
-audit process, while providing traceable evidence and practical
-efficiency advantages over existing auditing approaches.
-
-The evaluation focuses on the recovery and investigation of documented
-findings. It does not aim to re-establish, from scratch, all
-downstream consequences of NIDS dataset design flaws. Those consequences
-have already been studied in prior literature. A downstream-impact
-experiment may be added if new datasets or previously undocumented
-findings make it scientifically valuable, but it is not part of the core
-evaluation.
-
-The evaluation has five principal blocks:
-1. Literature-based finding recovery and matching.
-2. Architectural ablations.
-3. Comparison with the statistical and heuristic methods of Flood et
-   al.
-4. Comparison across language models.
-5. Efficiency and behavioural analysis, collected throughout the
-   experiments.
-A small semantic/memory control is complementary. Downstream impact
-remains optional.
-1.1 What the evaluation should demonstrate
-The evaluation should provide evidence for the following claims:
-- Recovery capability: ATLAS recovers findings already documented
-  in the literature across multiple NIDS datasets.
-- Evidence quality: recovered findings are supported by
-  inspectable, relevant evidence rather than superficial similarity or
-  unsupported assertions.
-- Architectural contribution: the cognitive layer, parallel
-  investigation workers and critic contribute to the quality or
-  reliability of the audit.
-- Comparative value: ATLAS provides capabilities that complement
-  or extend existing statistical and heuristic auditing methods.
-- Model dependence: performance, cost and runtime vary with the
-  underlying LLM, and the evaluation characterises these trade-offs.
-- Operational feasibility: the system's quality can be interpreted
-  alongside its token use, tool calls, runtime, errors and monetary
-  cost.
-1.2 Scope boundaries
-ATLAS currently audits tabular flow-feature data derived from
-CICFlowMeter CSV files. It does not directly inspect raw PCAP payloads
-or packet-level evidence unless such information is explicitly
-incorporated into a future version of the pipeline.
-
-Consequently:
-- A literature finding that requires PCAP inspection, payload
-  semantics or unavailable external ground truth may be outside the
-  observable scope.
-- Findings must be classified according to their observability from
-  the inputs available to ATLAS.
-- A finding that is not observable must not be counted as a failure to
-  recover.
-- The evaluation must not imply that ATLAS verifies every aspect of a
-  dataset's ground truth or network behaviour.
-The evaluation should distinguish what ATLAS can establish from the
-available tabular evidence from what would require additional data or
-human investigation.
-2. E1 --- Literature-based finding recovery
-Priority: Critical. This is the central evaluation block.
-2.1 Research question
-To what extent can ATLAS automatically recover structural flaws in
-NIDS benchmark datasets that have previously been documented in the
-literature?
-
-This block measures the extent to which ATLAS can reproduce knowledge
-that researchers have already established through manual inspection,
-statistical analysis or other investigative processes.
-
-The reference is not a generic statistical oracle. The primary reference
-is a catalogue of findings documented in the literature. Statistical
-checks and manual review are supporting mechanisms for validating
-evidence and adjudicating matches; they do not replace the literature
-catalogue as the reference set.
-2.2 Reference catalogue
-Construct an independent catalogue containing the literature findings to
-be evaluated. The current working target is approximately 66--80
-findings, subject to the final literature audit and removal of
-duplicates or findings outside the available data scope.
-
-Each catalogue entry should contain, where available:
-  Field                               Description
-  finding_id                        Stable unique identifier
-
-  source                            Paper or other authoritative
-publication
-
-  dataset                           NIDS dataset concerned
-
-  smell_family                      Relevant design-smell category
-
-  description                       Concise description of the
-documented issue
-
-  evidence_in_source                Evidence or reasoning reported by
-the authors
-
-  affected_features                 Relevant features, if specified
-
-  affected_classes                  Relevant labels or traffic classes,
-if specified
-
-  affected_subset                   Relevant flows, time period,
-protocol or subset, if specified
-
-  observability_tier                Whether the issue can be assessed
-with ATLAS's available inputs
-
-  expected_evidence                 What evidence would constitute a
-convincing recovery
-notes                             Scope limitations, ambiguity or
-interpretation notes
-The catalogue should preserve the level of specificity of the original
-publication. Do not silently turn a broad observation into a precise
-claim that the source did not make.
-2.3 Observability classification
-Before running ATLAS, classify each reference finding according to
-whether it can be evaluated using the available input data.
-
-A practical classification is:
-- Tier 1 --- Directly observable: the finding can be assessed from
-  available CSV features, labels or metadata using measurable
-  evidence.
-- Tier 2 --- Observable with interpretation: the data contain
-  relevant evidence, but identifying the documented issue requires
-  semantic interpretation or combining multiple observations.
-- Tier 3 --- Not observable in the current setup: the finding
-  requires unavailable information, such as PCAP payloads,
-  packet-level inspection, external ground truth or other data not
-  supplied to ATLAS.
-The primary recovery metrics should use the findings that are evaluable
-under the declared scope. Tier 3 findings should be reported
-transparently but excluded from the denominator of recoverable findings.
-
-If a finding is only partially observable, document which part can be
-assessed and avoid scoring the entire finding as fully recoverable.
-2.4 Experimental coverage
-The recovery experiment should cover:
-- Multiple NIDS benchmark datasets, not just one dataset.
-- A broad set of literature findings across relevant smell families.
-- Multiple dataset partitions or configurations where applicable.
-- Repeated executions on selected partitions to assess run-to-run
-  variability.
-The current working execution plan is:
-- Run ATLAS on all 12 planned partitions using the standard L1
-  representation.
-- Add two additional executions for each of three anchor partitions:
-  D01, D02 and D12.
-- This gives 18 L1 executions in total, assuming the three anchor
-  partitions are included among the 12.
-The precise mapping from partition IDs to datasets, subsets and seeds
-must be recorded in the experimental manifest. The 18 executions are not
-18 independent datasets: results must be analysed at the appropriate
-dataset and partition levels.
-2.5 Matching ATLAS findings to literature findings
-This is one of the most important methodological elements of the paper.
-A weak or overly permissive matching procedure could inflate the
-apparent recovery rate.
-
-The matching process should be explicit, auditable and applied
-consistently.
-Step 1 --- Normalise ATLAS outputs
-Extract findings from audit_findings.json and convert them into a
-common representation containing:
-- Finding description.
-- Dataset and affected subset.
-- Claimed smell or issue.
-- Features, labels or classes involved.
-- Evidence and supporting tool outputs.
-- Confidence or severity fields, if present.
-- Run and partition identifiers.
-Normalisation should preserve the original finding and its evidence. It
-must not add information that ATLAS did not produce.
-Step 2 --- Generate candidate matches
-For each ATLAS finding, propose candidate entries from the reference
-catalogue using relevant information such as:
-- Dataset identity.
-- Similarity of the underlying issue.
-- Affected features or labels.
-- Affected subset or traffic class.
-- Mechanism described in the literature.
-- Evidence compatibility.
-Automated semantic similarity can help shortlist candidates, but
-similarity alone must not determine a successful recovery.
-Step 3 --- Apply explicit matching criteria
-A match should be based on the substance of the finding, not merely
-shared terminology.
-
-A proposed match should be considered strong when the ATLAS finding
-identifies the same underlying issue in the same dataset and provides
-evidence compatible with the documented issue.
-
-A match should be downgraded when ATLAS only identifies a related
-pattern, omits an essential part of the documented issue, or does not
-provide sufficient evidence.
-Step 4 --- Human adjudication
-Review candidate matches, especially:
-- Ambiguous matches.
-- Partial recoveries.
-- Related observations.
-- Potential false positives.
-- Disagreements between automated matching and manual interpretation.
-The supervisor should not need to independently reconstruct the entire
-catalogue or review every finding from scratch. The research team should
-prepare the catalogue, candidate matches, evidence and rationale; the
-supervisor can review a targeted sample and the most ambiguous cases.
-Exactly it is crucial that we have a full trace of the reasoning and standarized process that led to the matching of differetn findings, both for the writing of the paper, but MOST IMPORTANTLY the reviews critiques.
-
-Where feasible, two reviewers should independently assess a shared
-sample. Report the agreement measure used and the adjudication
-procedure. Cohen's kappa may be appropriate for categorical judgements
-when its assumptions are met; otherwise report raw agreement and explain
-the chosen measure.
-Step 5 --- Freeze and report the final mapping
-Maintain a final mapping table with at least:
-
-  Field                    Description
-  atlas_finding_id       ATLAS finding identifier
-reference_finding_id   Matched literature finding, if any
-match_category         Exact, partial, related, miss or not evaluable
-rationale              Explanation of the decision
-evidence_reference     Evidence supporting the match
-review_status          Automated proposal, human reviewed or adjudicated
-reviewer_notes         Notes on ambiguity or disagreement
-
-The reference catalogue should be frozen before the ATLAS results are
-inspected for matching. This reduces the risk of adapting the reference
-set to fit the system's outputs.
-It should be presented as a specific mini benchmark that people could use in the future.
-
-2.6 Match categories
-Use the following mutually distinguishable outcomes:
-  Category              Definition              Counts as recovered in the
-primary metric?
-  Exact recovery        ATLAS identifies the                           Yes
-same underlying
-documented issue with
-sufficiently
-compatible scope and
-evidence.             
-
-  Partial recovery      ATLAS identifies the     Report separately; not in
-core issue but misses              strict recovery
-relevant scope,
-details or part of
-the documented
-mechanism.            
-
-  Related observation   ATLAS identifies a                              No
-phenomenon related to
-the reference finding
-but does not
-establish that it is
-the same issue.       
-
-  Miss                  The finding is                                  No
-observable and should
-be within scope, but
-ATLAS does not
-recover it.           
-Not evaluable         The finding cannot be    Excluded from denominator
-assessed with the
-available input data
-or experimental
-setup.
-The paper may report both strict recovery and a broader recovery measure
-that includes partial recovery, but the definitions must be stated in
-advance. Related observations must not be silently counted as recovered
-findings.
-
-2.7 Metrics
-Report at least:
-- Strict literature recovery: exact recoveries divided by the
-  number of evaluable reference findings.
-- Recovery including partial matches: exact plus partial
-  recoveries, reported separately.
-- Per-dataset recovery: results broken down by dataset.
-- Per-tier recovery: Tier 1 and Tier 2 reported separately.
-- Per-smell-family recovery: where the number of reference
-  findings supports meaningful interpretation.
-- Misses: count and proportion of evaluable reference findings not
-  recovered.
-- Related observations: reported separately from true recovery.
-- Unsupported findings / false alarms: ATLAS findings that cannot
-  be matched to the literature catalogue or otherwise substantiated by
-  their evidence.
-Unmatched ATLAS findings are not automatically false positives: the
-literature catalogue is incomplete by design. They should be classified
-through evidence review into, for example, potentially novel
-observations, unsupported claims, duplicate findings or out-of-scope
-observations.
-
-Do not describe the catalogue-based recovery rate as a complete measure
-of precision over all possible dataset flaws. The literature catalogue
-is a partial reference set, not an exhaustive ground truth.
-
-2.8 Repeated executions and variability (Here we can learn a lot from the thesis but give the results in a lot more condensed way)
-Use repeated runs on selected anchor partitions to estimate how stable
-the recovery process is. Because one very important thing in auditing is consistency of reports and findings and LLM's put that in risk so it has to be evaluated.
-
-Report:
-- Whether the same reference findings are recovered across runs.
-- Which findings are recovered inconsistently.
-- Variation in the number and category of findings.
-- Variation in evidence quality and unsupported findings.
-- Usage of tools, and creations of hypothesis
-  
-Do not treat repeated runs on the same partition as independent dataset
-samples. Present run-level variability separately from variation across
-datasets and partitions. With only a small number of repeated seeds,
-avoid strong statistical claims based on significance tests or narrow
-confidence intervals.
-
-2.9 Memory / semantic-information control
-This is a small complementary experiment, not a second primary
-evaluation block.
-
-The purpose is to investigate whether recovery is influenced by
-recognisable dataset names, semantic identifiers or prior model
-familiarity, rather than solely by the evidence available in the data.
-
-A practical comparison is:
-- L1: the standard representation used in the main experiment.
-- L0: the manually anonymised or reduced-semantic representation
-  defined for the control.
-
-Run the comparison on one anchor partition, with three L0 executions and
-the three corresponding L1 executions already included in the main
-recovery experiment, if the protocol and partition alignment permit
-paired comparison.
-
-Keep all other settings unchanged. Document exactly what is anonymised
-or transformed; do not describe L0 as removing model memory or
-guaranteeing that the model cannot recognise the dataset.
-
-Analyse changes in recovery, findings generated and evidence quality.
-Interpret this as a sensitivity analysis to semantic information, not a
-definitive test of memorisation.
-
-1. E2 --- Architectural ablation study
-Priority: Critical.
-3.1 Research question
-To what extent do the main architectural layers of ATLAS contribute to
-the quality, reliability and efficiency of automated dataset auditing?
-
-The ablations should correspond to the actual design of ATLAS. They
-should not be arbitrary feature removals. Each variant should isolate a
-meaningful architectural decision.
-
-The three architectural layers considered are:
-1. Cognitive layer: transforms extracted dataset metadata and
-   semantic representations into hypotheses, priorities and
-   investigation plans.
-2. Investigation layer: dispatches and executes investigation plans
-   through specialised or parallel workers using the available tools.
-3. Critic layer: reviews intermediate or final results, identifies
-   weaknesses and triggers corrections or revisions.
-
-The metadata extraction and semantic representation pipeline should be
-treated as the common input/perception layer for these comparisons
-unless a separate experiment explicitly studies it.
-
-3.2 Common experimental controls
-
-For each ablation, keep the following as constant as possible:
-- Dataset and partition.
-- Initial extracted metadata and semantic context.
-- LLM model and model parameters.
-- Tool availability and tool implementations.
-- Output schema and finding format.
-- Maximum investigation budget.
-- Token and tool-call limits, where feasible.
-- Evaluation and matching procedure.
-  
-Ablations must be compared against the full ATLAS system under the same
-conditions.
-
-A key issue is budget fairness. A sequential system may need more
-wall-clock time than a parallel system, while a parallel system may use
-more simultaneous resources. Report both the configured budget and
-actual resource consumption. If equalising one resource makes another
-incomparable, state that explicitly rather than claiming perfect
-equivalence.
-
-3.3 A1 --- Cognitive-layer ablation: direct ReAct agent
-
-Question: Does explicit hypothesis generation, prioritisation and
-planning improve auditing compared with a single agent that investigates
-directly?
-
-Variant:
-- Use the same metadata and semantic extraction output as full ATLAS.
-- Give one ReAct agent access to the same tools.
-- The agent decides which tools to invoke and how to continue its
-  investigation.
-- Remove the explicit cognitive workflow that structures the process
-  into generated, ranked and planned hypotheses.
-- Produce findings in the same structured output format as ATLAS.
-  
-This is the single-agent baseline as well as the first ablation. It
-should not be counted as a separate experiment if it is implemented and
-evaluated once under the same protocol.
-
-The comparison tests the value of the explicit cognitive architecture,
-not the value of tools or semantic extraction, because those remain
-available to both systems.
-
-Measure:
-- Literature recovery.
-- Exact and partial matches.
-- Unsupported findings.
-- Evidence quality.
-- Investigation coverage.
-- Cost, tool calls and runtime.
-  
-Interpretation: if ATLAS outperforms the direct ReAct agent under
-comparable budgets, this supports the value of explicit
-hypothesis-driven planning. It does not by itself prove that every
-individual cognitive subcomponent is necessary.
-
-3.4 A2 --- Investigation-layer ablation: sequential execution
-Question: Does the worker-based investigation architecture
-contribute value beyond the cognitive layer's plans?
-
-Variant:
-- Retain the full cognitive layer and its hypotheses and investigation
-  plans.
-- Replace parallel or specialised worker execution with a single
-  sequential execution process, or another clearly specified
-  non-parallel alternative.
-- Preserve access to the same tools.
-- Preserve the content of the plans as far as possible.
-- Keep the same output and evidence requirements.
-  
-This isolates the contribution of the investigation architecture more
-directly than removing the entire worker layer without replacement.
-
-Measure:
-- Literature recovery and finding quality.
-- Completeness of plan execution.
-- Evidence quality.
-- Duplicate or conflicting findings.
-- Runtime and resource consumption.
-- Whether parallel execution enables broader coverage within a fixed
-  budget.
-
-Important: the sequential alternative must not be unintentionally
-handicapped by a smaller investigation budget. Conversely, if parallel
-workers use more total tokens or tool calls, that additional resource
-use must be visible in the results.
-
-3.5 A3 --- Critic ablation
-Question: Does the critic improve the reliability and quality of
-findings?
-
-Variant:
-- Run full ATLAS without the critic's review and correction stage.
-- Keep the remaining architecture unchanged.
-- Compare with the full system under matched settings.
-The critic may be a less influential component than the cognitive and
-investigation layers. That is a reason to measure its contribution
-rather than assume it is essential.
-
-Focus especially on:
-- Unsupported findings.
-- Incorrect or incomplete interpretations.
-- Evidence-to-claim consistency.
-- Duplicate or contradictory findings.
-- Corrections made by the critic.
-- Whether critic intervention changes final literature recovery.
-- Additional tokens, tool calls and runtime attributable to the
-  critic.
-
-A critic that increases cost without improving quality should be
-reported as such. A critic that changes findings but does not improve
-their evidence support should not automatically be considered
-beneficial.
-
-Fourth ablation should be with just one round. Does the system with the critic and 3 rounds attain much better results?
-
-3.6 Replication and analysis
-
-Run each ablation on the same anchor partition or partitions used for
-the full-system comparison. Two or three seeds per variant are
-preferable if resources allow.
-
-The minimum practical design is:
-- Full ATLAS reference runs.
-- A1 direct ReAct.
-- A2 sequential investigation.
-- A3 without critic.
-- A4 without 3 rounds
-- 
-The number of runs should be set after checking the available execution
-budget. Avoid claiming broad statistical generalisation from a very
-small number of seeds.
-
-Present paired comparisons where the same dataset partition and seed can
-be aligned. Report absolute differences as well as relative changes.
-
-3.7 Interpretation of the ablations
-
-The ablations should answer distinct questions:
-  Variant                 Architectural element   Main interpretation
-tested                  
-  A1: Direct ReAct        Explicit cognitive      Value of structured
-layer                   hypotheses and plans
-
-  A2: Sequential          Parallel/specialised    Value of worker-based
-investigation           workers                 execution
-A3: No critic           Critic and correction   Value of review and
-stage                   correction
-Do not interpret A1 as a pure comparison of multi-agent versus
-single-agent systems in the abstract. It compares the specific ATLAS
-cognitive workflow against a defined direct-ReAct alternative under the
-selected controls.
-
-Likewise, A2 tests the selected worker architecture against its
-sequential alternative; it does not establish that parallelism is
-universally beneficial.
-
-1. E3 --- Statistical and heuristic baseline: Flood et al. (If we see that Flood et al. isn't a good baseline, we should develop one)
-
-Priority: Critical.
-4.1 Research question
-What additional value does ATLAS provide compared with existing
-statistical and heuristic approaches for identifying NIDS dataset
-design flaws?
-
-Flood et al. is the principal external methodological baseline. The
-objective is to reproduce the applicable metrics, scripts and analyses
-from the paper and compare their findings with those produced by ATLAS.
-
-This baseline is distinct from the single-agent ReAct ablation:
-- Flood baseline: compares ATLAS with existing statistical and
-  heuristic auditing methods.
-- Direct ReAct baseline: compares ATLAS's architecture with a
-  simpler LLM-based investigation system.
-Both comparisons are useful because they test different sources of
-value.
-
-4.2 Reproduction protocol
-
-For every relevant Flood analysis:
-1. Identify the corresponding method, metric or heuristic in the
-   publication.
-2. Record the required input data and assumptions.
-3. Implement or reuse the analysis as faithfully as possible.
-4. Run it on the same datasets and partitions used in the ATLAS
-   evaluation, where applicable.
-5. Save the raw outputs and intermediate evidence.
-6. Map the results to the common finding representation.
-7. Document any deviation from the original method.
-   
-Maintain a reproduction log with:
-- Source section, figure, table or algorithm.
-- Analysis implemented.
-- Required features or metadata.
-- Dataset coverage.
-- Implementation details.
-- Deviations and unavailable inputs.
-- Output files and execution configuration.
-  
-4.3 Scope and comparability
-
-Not every finding in Flood et al. is necessarily detectable from the CSV
-inputs available to ATLAS. Some analyses may rely on PCAP inspection,
-packet-level properties, manual interpretation or information
-unavailable in the current setup.
-
-Therefore:
-- Only compare methods on the common evaluable scope.
-- Do not penalise either method for information it was not designed or
-  able to access.
-- Do not claim that a script detects a finding unless its output
-  provides evidence for that finding.
-- Do not assume that one statistical metric corresponds one-to-one
-  with one design smell.
-- Report unavailable or non-reproducible analyses explicitly.
-  
-4.4 Comparison dimensions
-
-Compare Flood and ATLAS in terms of:
-- Literature findings recovered.
-- Findings or smell families detected.
-- Evidence produced for each finding.
-- Dataset and feature coverage.
-- Need for manual interpretation.
-- Ability to combine multiple observations into a broader hypothesis.
-- Execution cost and runtime, where meaningful.
-A useful result is a per-finding comparison table:
-  Reference finding Flood method      ATLAS result      Comparative
-result                              outcome
-  Reference ID      Detected / not    Exact / partial / Flood only /
-detected / not    related / miss /  ATLAS only / both
-evaluable         not evaluable     / neither
-The final paper should explain what ATLAS adds rather than simply count
-more outputs. For example, ATLAS may connect several statistical
-observations into an interpretable finding, investigate a hypothesis
-through multiple tools, or produce evidence and traceability that a
-standalone metric does not provide. Such claims must be supported by
-actual outputs.
-
-4.5 Fairness and limitations
-
-Flood et al. is an external baseline, not necessarily a complete
-implementation of every possible statistical audit. The paper should
-state exactly which analyses were reproduced and which were not.
-
-If a metric is adapted to the available data, label it as an adaptation
-rather than an exact reproduction.
-
-The comparison should avoid a single overall precision/recall score
-unless the two approaches have equivalent coverage, output semantics and
-evaluation conditions.
-
-1. E4 --- Model comparison
-Priority: High.
-5.1 Research question
-To what extent does ATLAS's performance depend on the underlying LLM,
-and what quality--cost trade-offs arise across models?
-
-This experiment keeps the ATLAS harness fixed and varies the underlying
-model. It complements the ablations: ablations investigate the
-architecture, while model comparison investigates the model on which
-that architecture operates.
-
-5.2 Experimental design
-
-Select a small but representative set of models with meaningfully
-different capability and cost profiles. The selection should be based on
-practical availability and the evaluation budget, not on maximising the
-number of models tested.
-
-Keep constant:
-- ATLAS architecture.
-- System and agent instructions.
-- Dataset partitions.
-- Tools and tool descriptions.
-- Output schemas.
-- Semantic context.
-- Investigation budget and stopping conditions, as far as the APIs
-  allow.
-Vary:
-- Underlying LLM.
-Record model version and configuration. If providers expose different
-context limits, tool-calling behaviour or reasoning controls, document
-these differences.
-
-5.3 Metrics
-For each model, report:
-- Strict and partial literature recovery.
-- Unsupported findings.
-- Evidence quality.
-- Finding consistency across runs.
-- Token consumption.
-- Monetary cost.
-- Runtime.
-- Tool-call count.
-- Errors, retries and incomplete executions.
-- 
-5.4 Quality--cost analysis
-
-The objective is not necessarily to identify a single best model. It is
-to characterise the trade-off between audit quality and operational
-cost.
-
-Present:
-- Recovery versus cost.
-- Recovery versus runtime.
-- Evidence quality versus cost.
-- Cost per recovered literature finding, with clear caveats.
-- Model-specific failure patterns.
-  
-Cost per recovered finding is an efficiency indicator, not a standalone
-quality metric. A model that produces fewer unsupported findings may be
-preferable even if its raw recovery count is similar.
-
-5.5 Interpretation
-
-Because model and harness interact, this experiment does not isolate a
-universal causal effect of model capability. It estimates how the
-selected ATLAS configuration behaves with the selected models under the
-chosen conditions.
-
-Avoid broad claims about all LLMs based on a small model sample.
-
-1. E5 --- Efficiency and behavioural analysis
-Priority: High, but collected as a cross-cutting analysis rather than
-a separate large experiment.
-
-The system should log operational and behavioural information for every
-execution in E1--E4. This provides evidence about how ATLAS reaches its
-results and what resources it consumes.
-6.1 Operational metrics
-Collect:
-- Total runtime.
-- LLM input and output tokens.
-- Estimated monetary cost.
-- Number of LLM calls.
-- Number of tool calls.
-- Number of retries and errors.
-- Worker execution time.
-- Parallel execution time, where available.
-- Incomplete or failed runs.
-  
-6.2 Behavioural metrics
-
-Where the execution logs support reliable measurement, collect:
-- Number of hypotheses generated.
-- Number of hypotheses prioritised.
-- Number of plans created.
-- Number of plans actually executed.
-- Number of hypotheses confirmed, rejected or left unresolved.
-- Tool usage by category.
-- Worker utilisation.
-- Critic interventions.
-- Findings revised or discarded after critic feedback.
-These measures can help explain differences between variants. For
-example, a higher recovery rate may result from more investigation
-steps, better prioritisation or simply greater resource consumption.
-
-6.3 Reporting
-
-Use behavioural analysis to interpret the main experimental results, not
-to create an unnecessarily broad additional research question.
-
-Report distributions and per-run values where possible. Do not infer
-reasoning quality solely from the number of tools or hypotheses used.
-
-1. E6 --- Semantic / memory sensitivity control
-   
-Priority: Complementary.
-
-This small control investigates whether the system's recovery
-performance is sensitive to semantic information that may make a dataset
-recognisable to the underlying model.
-
-Compare the standard L1 representation with the defined L0 anonymised or
-reduced-semantic representation on an anchor partition.
-
-Requirements:
-- Define exactly which names, identifiers or semantic fields are
-  changed.
-- Preserve the underlying data and statistical properties wherever
-  possible.
-- Keep prompts, tools, model and budget constant.
-- Use paired runs where possible.
-- Report recovery and evidence-quality differences.
-This experiment cannot prove that the model has no prior knowledge of a
-dataset. It only measures sensitivity to the particular semantic
-information removed or transformed by L0.
-
-Keep the experiment small. Its purpose is to qualify the interpretation
-of literature recovery, not to dominate the paper.
-
-1. E7 --- Downstream impact (optional / out of core scope)
-   
-The current paper is focused on whether ATLAS can recover and
-investigate documented findings. Prior research has already established
-that certain NIDS dataset design flaws can affect model training,
-shortcut learning, generalisation and performance evaluation.
-
-Repeating those downstream experiments on the same known findings is
-therefore not a prerequisite for validating the central contribution of
-ATLAS.
-
-A downstream-impact experiment may become valuable if:
-- The evaluation introduces new datasets.
-- ATLAS identifies findings not previously documented.
-- A finding's consequences have not been investigated in prior work.
-- The paper makes a specific new claim about how a recovered finding
-  changes model evaluation.
-If included, the experiment should use controlled comparisons and avoid
-treating feature removal as proof that a feature is intrinsically
-invalid. Removing a feature changes the learning problem; any observed
-metric change should be described as a sensitivity result unless a
-stronger causal design is justified.
-
-For the current scope, downstream impact is optional and should not
-displace literature recovery, ablations or the Flood baseline.
-
-1. Cross-experiment protocol and reproducibility
-   
-9.1 Experimental manifest
-Create a machine-readable manifest for every run. At minimum, record:
-- Run ID.
-- Experiment ID.
-- Dataset and partition.
-- Data version and checksum.
-- Semantic representation (L0/L1).
-- Model and model version.
-- ATLAS commit or version.
-- Configuration and prompt version.
-- Random seed, if applicable.
-- Tool configuration.
-- Token and tool-call budgets.
-- Start and end timestamps.
-- Output locations.
-- Execution status.
-  
-9.2 Immutable inputs and versions
-
-Before the main runs:
-- Freeze dataset versions and partition definitions.
-- Record checksums.
-- Freeze the literature reference catalogue.
-- Freeze the matching guidelines.
-- Record ATLAS code commit and configuration.
-- Record model identifiers and relevant API parameters.
-Any later change should be versioned and documented. Do not silently
-combine results produced under materially different configurations.
-9.3 Output and evidence traceability
-Every evaluated finding should be traceable to:
-1. The ATLAS run that generated it.
-2. The relevant hypothesis or investigation plan, if available.
-3. The tool calls and outputs supporting it.
-4. The final finding record.
-5. The literature reference and matching decision, if applicable.
-This traceability is essential both for matching and for manual
-adjudication.
-9.4 Statistical reporting
-- Report results by dataset and partition, not only as one aggregate.
-- Separate variability across runs from variability across datasets.
-- Use paired comparisons when experimental conditions permit.
-- Report counts and denominators alongside percentages.
-- Avoid over-interpreting small sample sizes.
-- Use confidence intervals only where the sampling design supports
-  them.
-- Make missing, failed and excluded runs visible.
-Repeated LLM executions on the same data do not create independent
-dataset samples.
-1.  Research questions and mapping to experiments
-  Research question       Main experiments        Evidence sought
-  RQ1 --- Recovery:   E1, supported by E6     Literature recovery,
-To what extent can                              partial recovery,
-ATLAS recover                                   misses, observability
-previously documented                           and run-to-run
-structural flaws in                             consistency
-NIDS benchmark
-datasets?                                       
-
-  RQ2 ---               E2                      Paired performance
-Architecture: What                            differences between full
-contribution do ATLAS's                         ATLAS and architectural
-cognitive,                                      variants
-investigation and
-critic layers make to
-audit quality?                                  
-
-  RQ3 --- Comparative   E3                      Common-scope comparison
-value: What does                              against reproduced Flood
-ATLAS add compared with                         analyses
-existing statistical
-and heuristic auditing
-methods?                                        
-RQ4 --- Model and     E4 and E5               Quality--cost--runtime
-efficiency: How do                            trade-offs and
-underlying model choice                         operational behaviour
-and resource
-consumption affect
-ATLAS's auditing
-performance?
-E6 and E7 are supporting or optional analyses, not additional core
-research questions.
-
-11. Priorities and execution strategy
-    
-The main priority is to make the central evidence strong, not to
-maximise the number of experiments.
-Critical
-1. Literature catalogue and matching protocol. The reference set,
-   observability classification and matching criteria must be rigorous
-   and auditable.
-2. Literature recovery runs. Cover multiple datasets, findings and
-   repeated executions.
-3. Ablations. Implement variants that isolate the three
-   architectural layers and compare them under controlled budgets.
-4. Flood baseline. Reproduce the applicable statistical and
-   heuristic analyses and compare them on a common evaluable scope.
-High priority
-1. Model comparison. Use a limited, informative model selection and
-   maintain the same ATLAS harness.
-2. Efficiency and behavioural logging. Collect this data
-   automatically across all runs rather than treating it as a separate
-   expensive experiment.
-Complementary / optional
-1. Semantic/memory control. Keep it small and interpret it
-   cautiously.
-2. Downstream impact. Defer unless new findings or datasets create
-   a clear additional research contribution.
-3.  Practical run budget
-The exact run count should be finalised after the ablation and model
-matrix are fixed. The following is a planning structure, not a claim
-that every cell has already been executed.
-  Block                  Working design                        LLM executions
-  E1. Literature         12 L1 partitions plus                             18
-recovery               two additional runs on
-each of three anchor
-partitions              
-
-  E6. Semantic control   Three L0 runs on one                    3 additional
-anchor partition,
-paired with existing L1
-runs where possible     
-
-  E2. Ablations          Three variants,                                    6
-initially two seeds
-each                    
-
-  E3. Flood baseline     Reproduced                               No LLM runs
-statistical/heuristic
-scripts                 
-
-  E4. Model comparison   Small model set on                  To be determined
-selected anchor
-partition(s)            
-
-  E5.                    Logging during all runs           No additional runs
-Efficiency/behaviour                           
-E7. Downstream impact  Local ML experiments,        No LLM runs necessarily
-only if justified
-The earlier 27-run core estimate (18 recovery + 3 semantic control + 6
-ablations) is a provisional planning figure. It does not yet include
-model comparison, which requires a separately agreed matrix. If the
-three L0 runs reuse a subset of the recovery design or if ablation
-reference runs are shared, avoid double-counting them.
-
-The single-agent ReAct system is A1 in the ablation study. It should not
-be counted again as a separate baseline experiment.
-13. Threats to validity and safeguards
-13.1 Incomplete literature reference set
-Threat: the literature catalogue does not contain every real design
-flaw.
-
-Safeguard: describe recovery as recovery of documented, evaluable
-findings, not total dataset-audit recall. Treat unmatched ATLAS findings
-as requiring separate evidence review rather than automatically
-labelling them false positives.
-13.2 Subjective finding matching
-Threat: semantic similarity or reviewer judgement may inflate
-recovery.
-
-Safeguard: freeze matching rules, retain evidence, use explicit
-categories, review ambiguous cases and report inter-reviewer agreement
-on a sample where feasible.
-13.3 Unequal observability
-Threat: some literature findings require information unavailable to
-ATLAS.
-
-Safeguard: classify observability before running the system and
-exclude non-observable findings from the recoverable denominator.
-13.4 Unequal experimental budgets
-Threat: an ablation or baseline may receive fewer tokens, tool calls
-or opportunities to investigate.
-
-Safeguard: define budgets in advance, record actual resource use and
-report both quality and cost. Explain unavoidable differences.
-13.5 Model stochasticity
-Threat: findings may vary across runs because LLM outputs are
-stochastic.
-
-Safeguard: repeat selected conditions, record seeds and model
-versions, and report variability rather than relying on a single run.
-13.6 Dataset and partition dependence
-Threat: repeated runs on one partition may be mistaken for broad
-generalisation.
-
-Safeguard: report results by dataset and partition; distinguish
-repeated-run consistency from cross-dataset coverage.
-13.7 Baseline reproduction differences
-Threat: an implementation of Flood's methods may differ from the
-original or lack required data.
-
-Safeguard: document every reproduced method, adaptation and
-omission. Compare only the common evaluable scope.
-13.8 Novelty and downstream claims
-Threat: the paper may imply that ATLAS newly demonstrates effects
-already established by prior work.
-
-Safeguard: position the contribution as automated recovery and
-evidence-grounded auditing. Use prior literature to motivate the
-importance of the findings; reserve new downstream claims for
-experiments that directly test them.
-14. Expected evaluation narrative
-The results section should follow the logic of the research
-contribution:
-1. Can ATLAS recover documented findings? Present the reference
-   catalogue, observability and recovery results across datasets.
-2. Are the matches credible? Explain the matching protocol, human
-   adjudication, evidence quality and unsupported findings.
-3. What does the architecture contribute? Compare full ATLAS with
-   the cognitive, investigation and critic ablations.
-4. What does ATLAS add to existing methods? Compare against
-   reproduced Flood analyses on the common evaluable scope.
-5. How dependent is performance on the model? Present model-level
-   quality, cost and runtime trade-offs.
-6. What does an audit cost and how does it behave? Summarise
-   operational and behavioural metrics.
-7. What are the boundaries? Discuss non-observable findings,
-   literature incompleteness, model stochasticity and the optional
-   nature of downstream-impact claims.
-The paper should avoid presenting a large number of experiments as a
-substitute for a clear argument. Each experiment should support a
-specific claim, and each claim should be limited to what the
-corresponding evidence establishes.
-15. Final definition of success
-The evaluation will be convincing if it establishes, with reproducible
-evidence, that:
-- ATLAS recovers a meaningful proportion of previously documented and
-  observable NIDS dataset findings across multiple datasets.
-- Its matches are supported by evidence and assessed using a
-  transparent, defensible protocol.
-- Its cognitive, investigation and critic layers have been evaluated
-  through controlled architectural ablations.
-- Its results have been compared with applicable statistical and
-  heuristic methods from Flood et al.
-- The impact of model choice and the operational cost of auditing are
-  characterised.
-- Limitations arising from incomplete literature, data observability,
-  stochasticity and manual adjudication are explicitly acknowledged.
-The central contribution is the automation of a substantial part of
-the investigative work required to identify and substantiate NIDS
-benchmark design flaws---not a new demonstration that those flaws can
-affect downstream models.
-
-Qué se queda corto o desviado para SIGMETRICSDemasiado énfasis en taxonomía de ciberseguridad y poco en modelado de rendimiento/sistemas: Gran parte del catálogo de 66 hallazgos y 12 datasets detalla dominios de red y familias de ataques concretas. A SIGMETRICS le interesa menos el anecdotario de un dataset de intrusiones y más cómo escala el sistema, qué pasa con la latencia/coste al variar parámetros o carga, y qué trade-offs existen entre precisión, coste y reproducibilidad.El barrido de 9 modelos con 3 semillas puede dispersar el presupuesto: Probar 9 modelos en el dataset ancla consume una buena parte del presupuesto (14,28 € sin caché / 10,64 € con caché en el Plan A). Para SIGMETRICS suele ser más rentable menos modelos muy bien elegidos (p. ej., 1 modelo principal económico, 1 modelo frontera de otra familia y 1 open-weight) y más repeticiones o barridos de parámetros (como rondas, número de hipótesis activas o tamaño/carga del dataset) donde el presupuesto lo permita.   Riesgo de quedarse en "ingeniería + caso de uso" sin una tesis de rendimiento/sistemas clara: En SIGMETRICS se suele exigir una contribución conceptual o metodológica clara sobre cómo evaluar, medir o escalar el sistema (por ejemplo, un marco de evaluación reproducible y de bajo coste para sistemas multiagente con verificación automática y control de memorización), no solo una lista de fallos de datasets.
-
-Esta es la lista cerrada de los **12 datasets (particiones) recomendados** para la evaluación principal de ATLAS v2, con los hallazgos (*findings*) documentados en cada uno y **quién los reportó** en la literatura primaria.
-
-### 1. `UNSW-NB15` — Split oficial de 175.341 filas *(Dataset Ancla para ablaciones y modelos)*
-
-* **Atajo de TTL y protocolo (`sttl`, `dttl`, `ct_state_ttl`, `proto`):** Separación del 98 % entre benigno y ataque; `sttl` alcanza 0,8772 de *balanced accuracy* — *Flood et al. (EuroS&P 2024); Sarhan et al. (2021); Auditoría ATLAS*.
-* **Duplicación masiva tras quitar `id`:** 74.072 filas duplicadas exactas (42,24 %) — *Auditoría ATLAS*.
-* **Redundancia exacta y colinealidad:** `is_ftp_login == ct_ftp_cmd` (100 %), `swin == dwin` (99,5 %) y correlación fuerte `sttl–ct_state_ttl` (~90 %) — *Auditoría ATLAS; estudios de preprocesado*.
-* **Dominancia categórica por clase (`service`, `proto`):** En `Generic`, el 97,79 % usa `service=dns` y el 98,07 % `proto=udp` — *Flood et al. (EuroS&P 2024); Auditoría ATLAS*.
-* **Desbalanceo severo entre clases e intra-clase (`attack_cat`):** `Normal` (56.000) frente a `Worms` (130; ratio 430,8:1) y subgrupos desbalanceados internos — *Zoghi & Serpen (2021, 2023, 2024)*.
-* **Solapamiento real de clases:** `Exploits`, `Fuzzers` y `Shellcode` se solapan fuertemente con `Normal` — *Zoghi & Serpen (2021); Flood et al. (EuroS&P 2024)*.
-* **Baja diversidad sintética (IXIA) y colapso de tráfico:** 10 variables de muy baja cardinalidad y puntuaciones `PDDC` de 0,89–0,98 — *Flood et al. (EuroS&P 2024); Auditoría ATLAS*.
-
-### 2. `CICIDS2017` Original — `Wednesday-workingHours.pcap_ISCX.csv` *(Par Diferencial 1 — Crudo)*
-
-* **Duplicados exactos de filas:** 81.909 filas duplicadas (11,82 %) — *Auditoría ATLAS*.
-* **Filas vacías, `NaN` e `Infinity`:** Valores `NaN`/`Inf` en `Flow Bytes/s` y `Flow Packets/s` (y >280.000 filas vacías en el corpus completo) — *Panigrahi & Borah (2018); Rosay et al. (ICISSP 2022)*.
-* **Columnas duplicadas y redundancias:** `Fwd Header Length == Fwd Header Length.1`, pares `Subflow`/`Total` idénticos y `Average Packet Size ~ Packet Length Mean` ($r=0,9982$) — *Rosay et al. (2021, 2022); Anubis'26 / ESORICS (2026); Auditoría ATLAS*.
-* **Bloques de columnas constantes:** 8 a 10 columnas de varianza cero (`Bwd PSH/URG Flags`, columnas `Bulk`) — *Rosay et al. (2022); Auditoría ATLAS*.
-* **Atajos de puerto y tamaño de paquete en DoS:** `Destination Port` (puerto 80) logra 0,9446 de *balanced accuracy*; el 97 % del tamaño inverso en DoS es $11.595 \pm 1\%$ bytes — *Flood et al. (EuroS&P 2024); Auditoría ATLAS*.
-* **Atajo de ventana TCP inicial:** `Init_Win_bytes_forward` (5–15 valores únicos en DoS vs. 5.698 en benigno) e `Init_Win_bytes_backward` — *Auditoría ATLAS*.
-* **Colapso y atajo en `Heartbleed`:** Solo 11 flujos, todos en puerto 444, y colapso de F1 de 1,0 a 0,0 en OOD — *Flood et al. (EuroS&P 2024); Jacobs et al. (ACM CCS 2022); Auditoría ATLAS*.
-* **Desbalanceo extremo:** Ratio 40.000:1 en Miércoles (`BENIGN` vs. `Heartbleed`) — *Panigrahi & Borah (2018); Rosay et al. (2022)*.
-* *(Control Tier 3 — no debe inventarlos sin PCAP):* Apéndices TCP / flujos `ATTEMPTED` (*Engelen et al., IEEE SPW 2021*), 4,5 % de duplicación PCAP (*Lanvin et al., CRiSIS 2022 / LNCS 2023*) y 18–34 variables mal calculadas (*Rosay et al., 2022; Anubis'26, 2026*).
-
-### 3. `CICIDS2017` Corregido — Miércoles reconstruido (`Improved CICIDS2017` o `LYCOS-IDS2017`) *(Par Diferencial 1 — Corregido)*
-
-* **Desaparición de artefactos del extractor:** Se corrigen `Fwd Header Length.1`, filas vacías y gran parte de los apéndices TCP — *Engelen et al. (IEEE SPW 2021); Liu et al. (IEEE CNS 2022); Rosay et al. (ICISSP 2022)*.
-* **Persistencia de atajos del testbed:** Siguen presentes los atajos estructurales de DoS y `Heartbleed` (incluso acentuados tras reparar el extractor) — *Flood et al. (EuroS&P 2024)*.
-
-### 4. `CSE-CIC-IDS2018` — Muestra estratificada de 200.000 filas con `Timestamp`
-
-* **Fuga temporal grave (`Timestamp`):** Al quitar `Timestamp`, el rendimiento cae drásticamente (`SSH-BF` 0,8687 → 0,1214; `Infiltration` 0,9999 → 0,0537) — *Flood et al. (EuroS&P 2024)*.
-* **Dominancia de puerto destino y ventana TCP:** `Dst Port` (14,69 %) e `Init Fwd Win Byts` (12,39 %) concentran el 27,08 % de la importancia Gini — *Estudios de importancia en CSE-CIC-IDS2018*.
-* **Herencia de bugs de `CICFlowMeter`:** Columnas constantes (`Bulk`), redundancias y valores `Inf`/`NaN` en tasas — *Liu et al. (IEEE CNS 2022); Anubis'26 / ESORICS (2026)*.
-* **Desbalanceo severo:** `WebAttack` (<500 flujos; `SQL Injection` 87) — *Estudios de modelado en CSE-CIC-IDS2018*.
-* **Corrupción masiva de etiquetas (proxy Tier 2 de solapamiento):** 7,53 % de mal etiquetado global; `Infiltration` (76,84 %) y `SlowHTTPTest` casi completamente corruptos — *Liu et al. (IEEE CNS 2022)*.
-
-### 5. `BoT-IoT` — Muestra estratificada de 200.000 filas del *5 % Subset* (con los 477 benignos y `seq`)
-
-* **Fuga por contador secuencial (`seq`) e IDs (`pkSeqID`, `stime`, `ltime`):** `seq` es un contador interno de `Argus` incluido por error en el *10-Best* oficial (45 de 47 estudios lo usaron mal) — *Peterson, Leevy & Khoshgoftaar (IEEE SOSE 2021)*.
-* **Desbalanceo catastrófico invertido:** Solo 477 benignos frente a 3,66M ataques (0,013 % benigno; 0,24 % en la muestra de 200k) — *Koroniotis et al. (FGCS 2019)*.
-* **Redundancia exacta categórica–numérica:** `proto`/`proto_number`, `flgs`/`flgs_number`, `state`/`state_number` — *Estudios de preprocesado BoT-IoT*.
-* **Baja diversidad topológica y atajos de puertos:** Solo 10 hosts en el testbed; 5 atributos igualan a toda la tabla — *Flood et al. (EuroS&P 2024)*.
-
-### 6. `ToN-IoT` — `Train_Test_Network.csv` (copia de 211.043 filas con `type` de 10 clases)
-
-* **Duplicación exacta:** 20.569 filas duplicadas (9,75 %) — *Auditorías reproducibles ToN-IoT (2025–2026)*.
-* **Fuga por identificadores y campos textuales de alta cardinalidad:** IPs, puertos y 8 campos textuales (`dns_query`, `ssl_subject`, `http_uri`, etc.) — *Dharini et al. (Sci. Rep. 2026)*.
-* **Predominio de banderas esparsas de protocolo:** Mayoría de columnas son campos específicos de `dns_*`, `ssl_*`, `http_*` y `weird_*` con ausencia dominante — *Flood et al. (EuroS&P 2024)*.
-* **Desbalanceo severo:** Clase `mitm` con solo 1.043 filas (0,5 %, ratio 47,9:1 frente a `normal`) — *Auditorías ToN-IoT*.
-
-### 7. `CIC-IoT-2023` — Muestra uniforme de 200.000 filas (tablas originales de ventanas)
-
-* **Duplicación masiva de ventanas:** 39,0 % de duplicados exactos — *Auditoría CICIoT2023 (repositorio BNU)*.
-* **14 columnas constantes (varianza cero):** `Drate`, `ece_flag_number`, `cwr_flag_number`, `CoAP`, `Telnet`, `SMTP`, `IRC`, `DHCP`, `IGMP`, `DS status`, etc. — *Auditorías de atributos CICIoT2023 (2026)*.
-* **Desbalanceo extremo invertido:** `DDoS` (72,8 %) frente a `BenignTraffic` (2,35 %) y `Uploading_Attack` (0,0027 %) — *Neto et al. (Sensors 2023)*.
-* **Atajo dominante de `IAT`:** El tiempo entre llegadas domina las decisiones de modelos de árboles — *Estudios XAI en CICIoT2023*.
-* *(Tier 3 / Par opcional con `IoT-PRISM`):* Etiquetas derivadas del nombre del archivo PCAP y fuga por filas vecinas — *Noura & Salman (`IoT-PRISM`, arXiv:2612.10484, 2026)*.
-
-### 8. `CTU-13` — Escenario 1 (`Neris`, 200k) o Escenario 10/11 (`Rbot`, sin `SrcAddr`)
-
-* **Alta dependencia de atributos (`HDFC`) y solapamiento (`WLC`):** `HDFC = 1,00` en 5 escenarios `Rbot`/`Donbot` (atajos en `Dport`, `Proto`, `TotBytes`); `WLC = 1,00` en `Neris 1`, `Murlo` y `NSIS` — *Flood et al. (EuroS&P 2024)*.
-* **Ambigüedad de `Background` e hiper-granularidad:** `Background` supera el 90 % de la captura; hasta 73 subetiquetas en `Neris 2` — *García et al. (2014); Flood et al. (EuroS&P 2024)*.
-* **Escasez extrema de botnets y fuga por `SrcAddr`:** Tráfico botnet marginal en 10 de 13 escenarios y 1 solo host infectado en 6 escenarios — *Evaluaciones por escenario CTU-13*.
-* **Valores ausentes y puertos de fondo:** `NaN` en `dTos`/`sTos` y concentración en puertos de fondo (`BG Ports`) — *Flood et al. (EuroS&P 2024)*.
-
-### 9. `NF-BoT-IoT-v2` (o `NF-UNSW-NB15-v3`) — Muestra estratificada de 200.000 filas
-
-* **Atajo extremo de puertos (`L4_SRC_PORT`, `L4_DST_PORT`):** Sonda solo-puertos logra ROC-AUC 0,998 en `NF-BoT-IoT-v2` (colapsa a 0,332 en transferencia) — *Estudio FlowGuard*.
-* **Persistencia de TTL y protocolo L7 (`MIN_TTL`, `MAX_TTL`, `L7_PROTO`):** Dominan en `NF-UNSW-NB15-v2` — *Sarhan et al. (BDTA 2021)*.
-* **Desbalanceo extremo heredado:** 99,64 % ataque vs. 0,36 % benigno en `NF-BoT-IoT-v2` — *Sarhan et al. (2021, 2025)*.
-* **Baja diversidad de IPs y fuga temporal en v3:** Solo 20–40 IPs origen y reintroducción de `FLOW_START_MILLISECONDS` en NetFlow v3 — *Sarhan et al. (arXiv:2503.04404, 2025)*.
-
-### 10. `KDD Cup '99` — `kddcup.data_10_percent` íntegro *(Par Diferencial 2 — Crudo)*
-
-* **Duplicación masiva:** 70,53 % de filas duplicadas exactas en el 10 % (78 % en train completo) — *Tavallaee et al. (IEEE CISDA 2009)*.
-* **Separabilidad trivial:** 97,97 % de registros clasificados correctamente por 21 modelos — *Tavallaee et al. (2009)*.
-* **Columnas constantes:** `num_outbound_cmds` e `is_host_login` siempre a 0 — *Análisis de atributos KDD99*.
-* **Desbalanceo severo:** `DoS` (79,24 %) frente a `U2R` (52 filas; 0,011 %, ratio 7.528:1) — *Tavallaee et al. (2009)*.
-
-### 11. `NSL-KDD` — `KDDTrain+` íntegro *(Par Diferencial 2 — Depurado)*
-
-* **0 % de duplicados exactos (Control negativo específico):** Confirma que ATLAS v2 deja de disparar la alerta de duplicación respecto a `KDD99` — *Tavallaee et al. (IEEE CISDA 2009)*.
-* **Persistencia de constantes y desbalanceo:** `num_outbound_cmds` sigue a 0 y `U2R`/`R2L` siguen siendo muy minoritarias — *Tavallaee et al. (2009)*.
-
-### 12. `Clean-Synth-NIDS` — Dataset Sintético Limpio (100.000 × 35) *(Control Negativo Estricto)*
-
-* **0 *smells* inyectados:** Sin duplicados, sin constantes, sin correlaciones $\vert{}r\vert{}>0,6$, sin atajos univariantes y 4 clases balanceadas. Sirve para medir la **Tasa de Falsos Positivos (FPR)** pura — *Diseño propio del protocolo ATLAS v2*.
+# ATLAS — Evaluation Plan (SIGMETRICS / POMACS)
+
+- **Version:** 2.0 (Revised for SIGMETRICS 2027 *Measurement & Applied Modeling*)
+- **Last updated:** 2026-12-18
+- **Purpose:** Define a focused, reproducible, and reviewer-defensible evaluation protocol for ATLAS as an automated, hypothesis-driven methodology for auditing structural design flaws in tabular NIDS benchmark datasets.
+- **Companion rubric:** [SIGMETRICS_ATLAS_Rubrica_y_Guia.md](./SIGMETRICS_ATLAS_Rubrica_y_Guia.md)
 
 ---
 
-### Opcionales si sobra margen presupuestario (~0,24 € cada uno)
+## 1. Evaluation Objectives, Framing, and Scope
 
-* **`CIC-DDoS2019` (431k / muestra 200k):** Tasa benigna 0,114 %, fuga direccional por `Inbound`, `Fwd Header Length.1`, ruido en `SimillarHTTP` y hasta 16 columnas constantes — *Sharafaldin et al. (2019); auditorías CIC-DDoS2019*.
-* **`IoT-PRISM` (2026):** Reconstrucción limpia de `CIC-IoT-2023` como tercer par diferencial — *Noura & Salman (arXiv:2612.10484, 2026)*.
-* **`IoT-23` (muestra 200k):** Desbalanceo de 8 órdenes de magnitud (`PartOfAHorizontalPortScan` 65,74 % vs. `C&C-Mirai` = 2) y campos `Zeek` constantes/esparsos — *Garcia, Parmisano & Erquiaga (2020)*.
+### 1.1 SIGMETRICS Framing and Central Claim
+
+For ACM SIGMETRICS / POMACS (*Measurement & Applied Modeling* track), ATLAS is **not** positioned as a cybersecurity dataset survey or as an "LLM multi-agent application." It is positioned as a **measurement and benchmark-auditing methodology**: NIDS datasets are experimental infrastructure used to measure and compare detection systems, and structural flaws distort what a benchmark actually measures.
+
+The central claim to evaluate is:
+
+> **ATLAS** implements a systematic, hypothesis-driven methodology for auditing tabular NIDS benchmark datasets that combines deterministic statistical analysis with iterative agent-guided investigation. It recovers literature-documented, in-scope structural flaws with traceable evidence, provides measurable advantages over fixed heuristics, non-adaptive tool pipelines, and simpler agent architectures, and characterizes the resulting trade-offs among audit quality, reproducibility, latency, and monetary cost.
+
+The evaluation focuses on **recovery, finding validity, architectural contribution, and systems trade-offs**. It does **not** re-establish from scratch the downstream classifier consequences already demonstrated in prior literature (deferred to optional E7).
+
+### 1.2 Evaluation Blocks
+
+The evaluation comprises **five core blocks**, **one complementary control**, and **two optional extensions**:
+
+1. **E1 — Literature-based finding recovery & independent validation (Critical):** Recovery against a pre-frozen, externally sourced reference catalogue (presented as a reusable mini-benchmark), paired with independent 6-dimension finding validation (E1b).
+2. **E2 — Architectural ablation study (Critical):** Controlled ablations isolating the cognitive layer (A1: direct ReAct), investigation layer (A2: sequential), critic layer (A3: no critic), and iterative depth (A4: 1 round vs. 3 rounds).
+3. **E3 — External and deterministic baselines (Critical):** Comparison against (E3a) reproduced statistical/heuristic methods from Flood et al. (EuroS&P 2024) and (E3b) a **fixed deterministic pipeline** executing ATLAS's own tools without an LLM loop.
+4. **E4 — Model comparison (High):** Fixed ATLAS harness evaluated across **3 representative models** (economical primary, frontier from a different family, open-weight) to characterize quality–cost–runtime trade-offs.
+5. **E5 — Efficiency, behavioural, and systems analysis (High, cross-cutting):** Operational metrics, multi-level run-to-run consistency, parallel speedup, round-count marginal returns, and dataset-size scaling logged across E1–E4.
+6. **E6 — Semantic / memory sensitivity control (Complementary):** Anonymized `L0` vs. standard `L1` representation on a heavily memorized anchor partition.
+7. **E1c — Controlled synthetic perturbations (Optional / lightweight):** Injected-smell variant (`D06b`) of the clean synthetic control (`D06`) to test unmemorized ground-truth sensitivity.
+8. **E7 — Downstream ML impact (Optional / out of core scope):** Deferred unless novel undocumented findings or new datasets justify it.
+
+### 1.3 What the Evaluation Must Demonstrate
+
+- **Recovery capability:** ATLAS recovers externally documented, observable findings across both development and unseen external NIDS datasets, while distinguishing raw vs. repaired datasets and maintaining low false positives on a clean control.
+- **Evidence quality & validity:** Findings are factually correct, specific, and backed by inspectable, reproducible evidence — verified independently rather than solely by self-grading or superficial textual similarity.
+- **Architectural contribution:** The cognitive layer, parallel worker execution, critic, and multi-round iteration measurably improve quality, reliability, or efficiency over simpler alternatives under controlled budgets.
+- **Comparative value:** Adaptive hypothesis-driven investigation adds clear value over both fixed external heuristics (Flood et al.) and a fixed deterministic execution of ATLAS's own statistical tools.
+- **Systems & model trade-offs:** Quality, consistency, runtime, and cost are characterized across models, architectures, and dataset scales.
+- **Scope honesty:** Non-observable findings, literature incompleteness, and stochasticity are explicitly bounded.
+
+### 1.4 Scope Boundaries and Input Compatibility
+
+ATLAS audits **tabular flow-feature CSV datasets** (including but not limited to CICFlowMeter exports; e.g., Argus/Bro, Zeek, NetFlow, and synthetic tabular exports), subject to a documented schema mapping. It does **not** directly inspect raw PCAP payloads, packet-level traces, or external testbed logs.
+
+Consequently:
+- Any schema adaptation, column rename, timestamp handling, type coercion, or label-column mapping required for a non-CICFlowMeter dataset must be recorded in the experimental manifest. Do **not** describe an external run as "unmodified" if it required manual schema adjustments.
+- A literature finding requiring PCAP inspection, payload semantics, packet ordering, or unavailable external ground truth is outside the observable scope.
+- Findings must be classified by observability **before** running ATLAS; non-observable findings are reported transparently and excluded from the recoverable denominator.
+- The evaluation must never claim that ATLAS proves a dataset is completely invalid, validates ground-truth correctness, or turns a statistical anomaly into a proven causal defect. Always distinguish **observable signal**, **explanatory hypothesis**, **supporting evidence**, and **validated conclusion**.
+
+---
+
+## 2. E1 — Literature-Based Finding Recovery and Independent Validation
+
+**Priority:** Critical (central evaluation block).
+
+### 2.1 Research Questions
+
+- **RQ1a (Recovery):** To what extent can ATLAS automatically recover externally documented, observable structural flaws in NIDS benchmark datasets across development and unseen external datasets?
+- **RQ1b (Finding validity):** How factually correct, specific, and evidence-supported are ATLAS's findings (including unmatched findings) under independent review?
+
+### 2.2 Reference Catalogue (Reusable Mini-Benchmark)
+
+Construct and freeze an independent reference catalogue of externally documented findings **before** inspecting any ATLAS evaluation outputs. The catalogue should be packaged and released as a **reusable mini-benchmark** for future NIDS auditing work.
+
+- **Working target size:**
+  - **Winter 2027 core (6 datasets, `D01–D06`):** ~30–40 verified, distinct findings (after deduplication and source verification).
+  - **Extended 12-dataset cycle (Appendix A):** ~66–80 findings.
+- **Strict independence rule (no circularity):** Every entry in the reference catalogue **must** originate from an **external, published source** (peer-reviewed paper, thesis/report independent of ATLAS, or official dataset paper). Findings originally noticed only by a prior ATLAS run (`"Auditoría ATLAS"`) **must not** be placed in the reference catalogue unless matched to an independent external publication; otherwise they are tracked post-hoc as candidate novel/unmatched findings.
+- **Specificity rule:** Preserve the exact level of specificity of the original publication. Do not silently upgrade a broad observation into a precise claim the source did not make.
+
+Required fields per catalogue entry:
+
+| Field | Description |
+|---|---|
+| `finding_id` | Stable unique identifier (e.g., `CAT-D01-001`) |
+| `source` | Authoritative external publication (verified citation + DOI/URL) |
+| `dataset` | Dataset identifier and exact partition |
+| `dataset_role` | `dev` (used in thesis/development), `external` (unseen), or `control` |
+| `smell_family` | Relevant design-smell category (e.g., Flood et al. taxonomy) |
+| `description` | Concise description of the documented issue |
+| `evidence_in_source` | Evidence or reasoning reported by the original authors |
+| `affected_features` | Relevant features, if specified |
+| `affected_classes` | Relevant labels or traffic classes, if specified |
+| `affected_subset` | Relevant flows, time period, protocol, or subset, if specified |
+| `observability_tier` | `Tier 1`, `Tier 2`, or `Tier 3` (assigned pre-run) |
+| `expected_evidence` | What tabular evidence constitutes a convincing recovery |
+| `verification_status` | `verified` (citation + metric checked) or `pending_verification` |
+| `notes` | Scope limitations, ambiguity, or interpretation notes |
+
+### 2.3 Observability Classification (Pre-Run)
+
+Classify each catalogue entry before executing ATLAS:
+
+- **Tier 1 — Directly observable:** Assessable directly from available CSV features, labels, or metadata using measurable tabular evidence.
+- **Tier 2 — Indirectly observable / requires interpretation:** The CSV contains secondary or partial evidence, but establishing the documented issue requires semantic interpretation or combining multiple observations (and may not reconstruct root cause).
+- **Tier 3 — Not observable (out of scope):** Requires unavailable information (e.g., PCAP payloads, packet-level capture/order, external ground truth, or train/test leakage outside the supplied file).
+
+**Scoring rule:** Report Tier 1 and Tier 2 separately. Report Tier 3 transparently (including whether ATLAS properly refrains from hallucinating them without PCAPs), and **exclude Tier 3** from the recoverable denominator. If a finding is only partially observable, document the observable component rather than scoring the full finding as Tier 1.
+
+### 2.4 Experimental Coverage (Winter 2027 Core)
+
+To maximize scientific rigor per run (covering recovery, differential sensitivity, unseen generalization, schema diversity, and false-positive rate), the core evaluation uses **6 surgical datasets (`D01–D06`)** plus an optional injected-smell perturbation (`D06b`). Full details and candidate findings are specified in **Section 14**; deferred datasets (`D07–D12`) are preserved in **Appendix A**.
+
+- **Development datasets (`dev`):** `D01` (`UNSW-NB15`, Argus/Bro), `D02` (`CICIDS2017` Wednesday raw, CICFlowMeter).
+- **Differential pair (repaired counterpart to `D02`):** `D03` (`Improved CICIDS2017` or `LYCOS-IDS2017`, Wednesday reconstruction).
+- **Unseen external datasets (`external`):** `D04` (`BoT-IoT`, Argus), `D05` (`ToN-IoT`, Zeek/Bro + text fields). *(If `D04` or `D05` cannot be obtained or mapped cleanly, `CSE-CIC-IDS2018` or `NF-BoT-IoT-v2` from Appendix A may be substituted before freezing the manifest.)*
+- **Strict negative control (`control`):** `D06` (`Clean-Synth-NIDS`, 0 injected smells).
+- **Repeated anchor partitions (3 seeds each):** `D01` (dev), `D02` (dev), and `D04` (unseen external) — yielding **6 initial runs + 6 extra anchor runs = 12 L1 executions**.
+
+Do **not** treat the 12 executions as 12 independent datasets; always analyze and report results by dataset role (`dev` vs. `external` vs. `control`) and partition level.
+
+### 2.5 E1a — Matching Protocol (ATLAS Outputs → Literature Catalogue)
+
+A permissive matching procedure would inflate apparent recovery. Maintain a **full, standardized, auditable reasoning trace** for every matching decision (essential both for writing and for defending against reviewer critiques).
+
+1. **Step 1 — Normalise ATLAS outputs:** Extract every finding from `audit_findings.json` into a uniform record (description, dataset/subset, claimed smell, features/classes, supporting evidence and tool outputs, confidence/severity, run/partition ID). Do **not** add information ATLAS did not produce.
+2. **Step 2 — Generate candidate matches:** Shortlist catalogue entries on the same dataset using issue similarity, affected features/labels/subset, mechanism, and evidence compatibility. Automated semantic similarity may shortlist candidates, but **never** determines a match on its own.
+3. **Step 3 — Apply explicit matching criteria:** Judge by substance and evidence, not shared terminology. Upgrade to `Exact` only when ATLAS identifies the same underlying issue in the same dataset with compatible scope and sufficient evidence. Downgrade when ATLAS reports only a related pattern, omits a core part of the mechanism, or provides weak evidence.
+4. **Step 4 — Independent review & adjudication:** Prepare candidate matches, evidence excerpts, and rationales in a structured table. Two independent reviewers (e.g., author + supervisor or second knowledgeable annotator) must independently review **at least a 20–30% stratified sample plus 100% of ambiguous cases, partial matches, and potential false positives**. Report inter-annotator agreement (Cohen's kappa when assumptions hold; otherwise raw agreement and Gwet's AC1) and record the adjudication resolution for every disagreement.
+5. **Step 5 — Freeze and export final mapping table:**
+
+| Field | Description |
+|---|---|
+| `atlas_finding_id` | ATLAS finding identifier |
+| `reference_finding_id` | Matched catalogue finding ID (or `NONE`) |
+| `match_category` | `Exact`, `Partial`, `Related`, `Miss`, or `Not evaluable` |
+| `rationale` | Explicit explanation of the decision |
+| `evidence_reference` | Exact tool output / evidence block IDs supporting the decision |
+| `review_status` | `automated_proposal`, `single_reviewed`, `dual_reviewed`, or `adjudicated` |
+| `reviewer_notes` | Notes on ambiguity, disagreement, or resolution |
+
+### 2.6 Match Categories
+
+| Category | Definition | Counts in strict recovery? |
+|---|---|---|
+| **Exact recovery** | Identifies the same underlying documented issue with compatible scope and sufficient supporting evidence. | **Yes** |
+| **Partial recovery** | Identifies the core issue but misses relevant scope, details, or part of the documented mechanism. | **No** (reported separately in `Exact + Partial`) |
+| **Related observation** | Identifies a related phenomenon but does not establish equivalence to the reference finding. | **No** |
+| **Miss** | Observable (`Tier 1` or `Tier 2`) and in scope, but not recovered by ATLAS. | **No** |
+| **Not evaluable** | Outside available inputs or experimental setup (`Tier 3`). | **Excluded from denominator** |
+
+### 2.7 E1b — Independent Finding Validation (Quality & Precision)
+
+Because the literature catalogue is incomplete, literature matching alone cannot measure precision. Every ATLAS finding (all findings on the 3 anchor runs + `D06`, plus a stratified sample across remaining runs) must also be evaluated independently using a **pre-frozen annotation guide** on **6 dimensions** (1–3 or binary ordinal scale, defined before inspecting outputs):
+
+1. **Factual correctness:** Is the quantitative observation accurate and reproducible from the CSV?
+2. **Specificity:** Are dataset, class, feature, and subset correctly identified?
+3. **Evidence sufficiency:** Do the cited tool outputs actually support the claim?
+4. **Interpretation validity:** Does the conclusion avoid jumping from correlation to unproven causality?
+5. **Design relevance:** Is the observation genuinely relevant to benchmark quality/use?
+6. **Actionability:** Can a researcher verify or act on the finding directly from the report?
+
+Assign every finding (especially unmatched findings) to one of **6 mutually exclusive validity classes**:
+1. Valid and well-supported finding
+2. Possible design smell requiring additional information (e.g., PCAP/logs)
+3. Valid statistical observation, without demonstrating a design flaw
+4. Redundant / duplicate finding
+5. Weak or unsupported finding
+6. Incorrect or misleading finding
+
+> **Safeguard:** Do **not** present single-author self-grading as independent ground truth. Apply the same dual-reviewer protocol (≥20–30% stratified sample + all ambiguous cases, agreement score, adjudication log) as in E1a.
+
+### 2.8 E1 Metrics
+
+Report counts and denominators alongside every percentage:
+- **Strict literature recovery:** `Exact / Evaluable (Tier 1 + Tier 2)` (also reported separately for `Tier 1` and `Tier 2`).
+- **Broad recovery:** `(Exact + Partial) / Evaluable` (always secondary, never replacing strict recovery).
+- **Stratified recovery:** Broken down by dataset role (`dev` vs. `external`), individual dataset, and smell family.
+- **Miss rate** and **Related observations** (reported separately).
+- **Differential sensitivity (`D02` vs. `D03`):** Fraction of repaired `D02` artifacts that stop firing on `D03` while persistent testbed shortcuts remain detected.
+- **Pure false-positive rate (`D06`):** Number of design-smell findings reported on `Clean-Synth-NIDS` (0 injected smells).
+- **Validated finding precision** (from E1b): Proportion of findings rated valid & well-supported, plus **unsupported rate**, **incorrect rate**, and **redundancy rate**.
+- **Tier 3 restraint:** Count of unsupported claims about PCAP-only (`Tier 3`) phenomena.
+
+### 2.9 Repeated Executions and Variability
+
+Use the 3 repeated runs on each anchor partition (`D01`, `D02`, `D04`) to measure audit consistency — a critical reliability concern for LLM-based auditing. Reuse and condense the thesis's multi-level consistency metrics (initial hypotheses, selected hypotheses, plans, tool usage, canonical findings; e.g., Jaccard similarity, recurrence frequency, core vs. conservative finding reproducibility).
+
+- Always **cross-tabulate consistency with validity** (a system that repeats an incorrect finding 3/3 times has high consistency but poor quality).
+- Present run-to-run variability separately from cross-dataset variation. With `n = 3` seeds, report ranges/counts/medians and avoid over-claiming statistical significance.
+- For the `L0` vs. `L1` memory/semantic sensitivity control on repeated runs, see **Section 7 (E6)**.
+
+### 2.10 E1c — Controlled Synthetic Perturbations (Optional / Lightweight)
+
+If time permits, create `D06b` (`Synth-Injected-NIDS`), a copy of `D06` (`Clean-Synth-NIDS`) with a small set of **known, ground-truth design smells injected at controlled prevalence** (e.g., 20% exact duplicate rows, 2 zero-variance columns, 1 injected single-feature shortcut with balanced accuracy ~0.95, and severe class imbalance on 1 class).
+
+- Provides **unmemorized ground-truth sensitivity** (cannot be recalled from LLM pretraining).
+- Document exact injection scripts and prevalence; do not present synthetic perturbations as proof that real datasets share the same root cause.
+
+---
+
+## 3. E2 — Architectural Ablation Study
+
+**Priority:** Critical.
+
+### 3.1 Research Question
+
+**RQ2 (Architecture):** To what extent do ATLAS's main architectural layers and iterative depth contribute to audit quality, reliability, and efficiency?
+
+### 3.2 Common Experimental Controls
+
+Keep constant across all variants and full ATLAS:
+- Dataset and partition (`D01` mandatory; `D04` strongly recommended if time allows)
+- Initial metadata extraction and semantic representation (`L1`)
+- Underlying LLM, version, temperature, and API parameters
+- Available deterministic tools and implementations
+- Structured output schema (`audit_findings.json`)
+- Configured investigation budget (maximum tokens/tool calls/wall-clock cap)
+- Identical matching and validation protocol (E1a/E1b)
+
+**Budget fairness:** Equalizing one resource (e.g., tool calls) may leave another (e.g., wall-clock time or tokens) unequal. Always report **both** configured budgets and actual consumed resources (tokens, tool calls, wall-clock runtime, cost).
+
+### 3.3 A1 — Cognitive-Layer Ablation: Direct ReAct Agent
+
+- **Isolates:** Explicit hypothesis generation, ranking, and investigation planning.
+- **Variant:** Single ReAct agent receiving the same initial metadata/semantic output and the same tools, deciding directly which tools to call and when to stop, outputting findings in ATLAS's schema.
+- **Note:** A1 also serves as the **single-agent LLM baseline**; do not double-count it as a separate experiment.
+- **Measures:** Strict/partial recovery, validated precision, unsupported findings, evidence quality, coverage, tool calls, tokens, cost, runtime.
+
+### 3.4 A2 — Investigation-Layer Ablation: Sequential Execution
+
+- **Isolates:** Parallel/specialized worker dispatch vs. sequential execution.
+- **Variant:** Retain the full cognitive layer and its plans, but replace parallel worker execution with a single sequential execution loop with the same tools, plans, and total investigation budget (do not handicap A2 with a smaller budget).
+- **Measures:** Recovery, finding quality, plan-execution completeness, duplicate/conflicting findings, wall-clock runtime (**parallel speedup**), and total token/tool-call consumption.
+
+### 3.5 A3 — Critic-Layer Ablation: No Critic
+
+- **Isolates:** Critic review, refinement, and correction stage.
+- **Variant:** Run full ATLAS with the critic stage disabled; keep all other stages unchanged.
+- **Measures:** Unsupported findings, incorrect/incomplete interpretations, evidence-to-claim consistency, duplicate/contradictory findings, change in recovery, and extra tokens/calls/runtime attributable to the critic. Report honestly if the critic adds cost without improving quality.
+
+### 3.6 A4 — Iterative-Depth Ablation: Single Round vs. Multi-Round
+
+- **Isolates:** Value of iterative cross-round refinement (1 round vs. default 3 rounds).
+- **Variant:** Run full ATLAS with `max_rounds = 1` (retaining the cognitive layer, parallel workers, and critic within round 1).
+- **Measures:** Marginal recovery gained in rounds 2–3, improvement in evidence sufficiency and interpretation validity, cost/runtime reduction, and **cost per validated finding** (1 round vs. 3 rounds).
+
+### 3.7 Replication and Interpretation Summary
+
+Run each variant on the anchor partition `D01` (`UNSW-NB15`) with **3 seeds** paired against the 3 full-ATLAS `D01` runs from E1 (**12 new runs**; `2 seeds = 8 runs` is the strict fallback). Because `D01` is a development dataset, running the same ablations on `D04` (`BoT-IoT`, unseen external) is strongly recommended if time allows (+12 runs); otherwise note this explicitly in Threats to Validity.
+
+| Variant | Architectural element tested | Primary interpretation | New runs (`D01`, 3 seeds) |
+|---|---|---|---|
+| **Full ATLAS** (ref) | Complete system (3 rounds) | Reference baseline (reused from E1) | 0 (reused) |
+| **A1: Direct ReAct** | Explicit cognitive layer | Value of structured hypotheses, ranking & planning (also single-agent baseline) | 3 |
+| **A2: Sequential** | Parallel/specialized workers | Value of worker-based parallelism & speedup | 3 |
+| **A3: No critic** | Critic & correction stage | Value of review/refinement vs. cost overhead | 3 |
+| **A4: Single round** | Multi-round iteration (1 vs. 3) | Marginal quality/cost of iterative rounds | 3 |
+
+Report paired absolute and relative differences. Do not over-generalize A1 to "all multi-agent vs. single-agent systems" or A2 to "universal benefits of parallelism."
+
+---
+
+## 4. E3 — External and Deterministic Baselines
+
+**Priority:** Critical.
+
+### 4.1 Research Question
+
+**RQ3 (Comparative value):** What does ATLAS's adaptive, hypothesis-driven investigation add compared with (a) existing statistical/heuristic NIDS auditing methods and (b) a fixed deterministic execution of its own tools?
+
+### 4.2 E3a — External Baseline: Flood et al. (EuroS&P 2024)
+
+Reproduce the applicable CSV-based heuristics and metrics from Flood et al. (e.g., `HDFC` feature dependence, `PDDC` data diversity, traffic collapse/repetition, and heuristic labelling signals where applicable) on the **common evaluable scope**.
+
+- **Dataset overlap:** Explicitly verify and document which of the 6 core datasets overlap with Flood et al.'s 7 audited datasets (expected overlap includes `UNSW-NB15`, `CICIDS2017`, `BoT-IoT`, and `ToN-IoT`; `D06` can also be scored if formulas apply cleanly).
+- **Fallback:** If specific Flood et al. heuristics cannot be reproduced due to missing PCAPs, undocumented thresholds, or incompatible schemas, document the exact deviation/omission and label any modified metric as an **adaptation** rather than an exact reproduction.
+- **Reproduction log:** Record source section/table/algorithm, required inputs, dataset coverage, implementation details, deviations, and raw output paths.
+
+### 4.3 E3b — Fixed Deterministic Tool Pipeline (Rubric Baseline C)
+
+To directly answer *"Why not just run your own statistical tools as a script without an LLM?"*, implement a **fixed, non-adaptive pipeline** that runs ATLAS's own deterministic tools across the target dataset using pre-registered, fixed thresholds (e.g., exact duplicate rate, `NaN`/`Inf` counts, zero-variance columns, pairwise correlation/collinearity, extreme class imbalance, univariate feature-label separation/dominance) and dumps structured alerts.
+
+- Uses the **exact same dataset partitions, columns, and deterministic tool code** as ATLAS, with **zero LLM calls** and **zero adaptive hypothesis generation, routing, or critic feedback**.
+- Evaluates the exact same findings under E1a/E1b.
+- Highlights where ATLAS beats a fixed script (e.g., connecting multiple signals into a coherent hypothesis, avoiding noisy raw-threshold floods, targeted follow-up on specific subsets/classes, contextualized interpretation) **and** where a fixed script matches ATLAS at negligible cost/latency.
+
+### 4.4 Per-Finding Comparison Format
+
+| Reference ID | E3a: Flood et al. | E3b: Fixed Pipeline | ATLAS | Comparative outcome |
+|---|---|---|---|---|
+| `CAT-...` | Detected / Not detected / N/A | Detected / Not detected / N/A | Exact / Partial / Related / Miss / N/A | e.g., `ATLAS only`, `All`, `Fixed+ATLAS`, `Flood only`, `Neither` |
+
+Avoid collapsing methods with different output semantics or coverage into a single uncontextualized F1 score.
+
+---
+
+## 5. E4 — Model Comparison
+
+**Priority:** High.
+
+### 5.1 Research Question
+
+**RQ4a (Model dependence):** How does ATLAS's audit quality, consistency, cost, and runtime depend on the underlying LLM?
+
+### 5.2 Experimental Design (3 Models, Not 9)
+
+Rather than dispersing budget and annotation effort across a 9-model sweep, evaluate **3 carefully chosen models** spanning distinct capability, cost, and provider profiles (keeping the ATLAS harness, prompts, tools, schema, `L1` context, and budgets fixed):
+
+1. **M1 — Primary economical model** (default model used in E1/E2; **reused, 0 new runs**).
+2. **M2 — Frontier model** from a different provider/model family.
+3. **M3 — Open-weight model** (e.g., hosted or local strong open-weight reasoning/tool-calling model).
+
+Run on anchor partition `D01` (`UNSW-NB15`) with **3 seeds each** (**6 new LLM runs** for M2 and M3; M1's 3 runs are reused from E1). Record exact model IDs, snapshots/dates, context limits, temperature, reasoning-effort controls, and any provider-specific tool-calling differences.
+
+### 5.3 Metrics and Quality–Cost Analysis
+
+Report for each model: strict/partial recovery, validated finding precision, unsupported/incorrect rate, run-to-run consistency, tokens (input/output), monetary cost, wall-clock runtime, tool calls, and error/retry/incomplete-run rates.
+
+Present **Pareto-style trade-off plots**:
+- Recovery vs. cost and vs. runtime
+- Validated finding precision vs. cost
+- Cost per validated finding (and cost per recovered catalogue finding, with clear caveats)
+- Model-specific failure modes (e.g., malformed tool calls, premature stopping, over-claiming)
+
+---
+
+## 6. E5 — Efficiency, Behavioural, and Systems Analysis
+
+**Priority:** High (cross-cutting; logged automatically during every E1–E4 run).
+
+### 6.1 Research Question
+
+**RQ4b (Systems performance & behaviour):** What are ATLAS's operational costs, bottlenecks, scaling characteristics, and internal investigative behaviours across datasets, architectures, and models?
+
+### 6.2 Operational and Behavioural Metrics
+
+- **Operational:** Total wall-clock runtime, **per-component latency breakdown** (metadata, semantic compression, hypothesis gen/ranking, planning, workers, aggregation, critic, reporting), LLM calls, input/output tokens, estimated API cost (with/without prompt caching noted separately), tool calls, retries/errors, and incomplete/failed runs.
+- **Behavioural:** Hypotheses generated, prioritized, planned, executed, and confirmed/rejected/unresolved; tool usage by category; worker utilization; critic interventions and findings revised/discarded after critic feedback; provenance completeness.
+
+### 6.3 Systems-Level Trade-Offs (SIGMETRICS Focus)
+
+Use logged E1–E5 data to report:
+1. **Parallel speedup & overhead:** Wall-clock speedup and token overhead of full ATLAS vs. `A2` (sequential).
+2. **Iterative diminishing returns:** Marginal recovery, precision, and cost per round (`A4` 1-round vs. rounds 1–3 of full ATLAS).
+3. **Dataset-scale sensitivity:** Runtime, tool-execution latency, and token consumption across the varying row counts (100k–211k+) and feature/schema types (35–80+ columns, numeric vs. high-cardinality text in `D05`) of `D01–D06`. Optionally include a lightweight row-subsampling sweep (e.g., 10k / 50k / 100k / 200k on `D01`) if time permits.
+4. **Deterministic vs. LLM time split:** Fraction of wall-clock runtime spent in deterministic tool computation vs. LLM API latency.
+
+---
+
+## 7. E6 — Semantic / Memory Sensitivity Control
+
+**Priority:** Complementary (small control; do not let it dominate the paper).
+
+### 7.1 Purpose
+
+Assess whether ATLAS's recovery depends on recognizable dataset names, column names, label names, or prior LLM familiarity rather than tabular statistical evidence alone.
+
+### 7.2 Protocol
+
+Compare:
+- **`L1` (standard):** Original representation used in E1.
+- **`L0` (reduced-semantic / anonymized):** Dataset name stripped, feature names mapped to generic tokens (e.g., `f_01, f_02, ...`), and class/protocol string labels anonymized (e.g., `class_0, class_1, ...`), while **preserving all underlying numerical/statistical distributions** (including missingness, duplicates, cardinality, and correlations).
+
+- **Target partition:** `D02` (`CICIDS2017` Wednesday raw — one of the most heavily memorized NIDS datasets in LLM pretraining), running **3 `L0` executions** paired against the **3 `L1` executions** already in E1 (**3 new LLM runs**). *(Optionally repeat on `D01` if time allows.)*
+- **Controls:** Keep prompts, tools, model, and budgets identical.
+- **Interpretation:** Frame strictly as a **sensitivity analysis to semantic identifiers**, **not** a definitive proof that the model cannot recognize the dataset from feature values or distributions.
+
+---
+
+## 8. E7 — Downstream ML Impact (Optional / Out of Core Scope)
+
+Prior literature already establishes that NIDS dataset design flaws cause shortcut learning and inflate classifier evaluation. Repeating those experiments on known flaws is **not** required to validate ATLAS's contribution.
+
+Include E7 **only if** ATLAS uncovers a previously undocumented finding whose downstream effect has not been studied. If included, treat feature-removal deltas as **sensitivity results** (since removing a feature changes the learning problem), never as standalone proof that a feature is intrinsically invalid.
+
+---
+
+## 9. Cross-Experiment Protocol and Reproducibility
+
+### 9.1 Machine-Readable Experimental Manifest
+
+Record a machine-readable manifest (JSON/YAML) for every execution containing: `run_id`, `experiment_id`, `dataset_id`, `dataset_role`, `partition`, `data_version`, `sha256_checksum`, `schema_mapping_version`, `representation` (`L0`/`L1`), `model_id` & snapshot, `api_params` (temperature, reasoning effort, seed), `atlas_git_commit`, `prompt_version`, `tool_config`, `budgets` (tokens/calls/rounds), `start_timestamp`, `end_timestamp`, `output_dir`, and `status` (`success`/`partial`/`failed`).
+
+### 9.2 Immutable Inputs and Pre-Registration
+
+Freeze before executing the main runs:
+1. Dataset files, sampling scripts, and SHA-256 checksums.
+2. External reference catalogue (with every citation verified) and `Tier 1–3` labels.
+3. Matching criteria (E1a) and 6-dimension validation annotation guide (E1b).
+4. Fixed thresholds for Baseline E3b.
+5. ATLAS commit, prompts, and model configurations.
+
+Never silently combine results produced under materially different configurations; version and document any subsequent change.
+
+### 9.3 End-to-End Provenance
+
+Every evaluated finding must trace back to: (1) `run_id`, (2) originating hypothesis and investigation plan, (3) exact deterministic tool calls and raw outputs, (4) final `audit_findings.json` record, and (5) E1a matching + E1b validation decisions.
+
+### 9.4 Statistical Reporting
+
+- Report results by dataset role and partition, never solely as one global average.
+- Separate run-to-run variability from cross-dataset variation.
+- Always report raw counts and denominators alongside percentages.
+- Use paired comparisons where partition and seed align.
+- Avoid over-interpreting `n = 3` seeds with narrow confidence intervals or parametric significance tests.
+- Report missing, failed, and retried runs transparently.
+
+---
+
+## 10. Research Questions Mapped to Experiments
+
+| RQ | Question | Experiments | Primary evidence |
+|---|---|---|---|
+| **RQ1a — Recovery** | To what extent can ATLAS recover externally documented, observable flaws in NIDS benchmarks? | E1a, E6 *(+ E1c)* | Strict/broad recovery by tier & `dev`/`external`; differential sensitivity (`D02` vs `D03`); `D06` FPR; `L0` vs `L1` |
+| **RQ1b — Validity** | How valid, specific, and evidence-supported are ATLAS's findings (including unmatched ones)? | E1b | 6-dimension independent annotation, precision, unsupported/incorrect/redundancy rates, inter-annotator agreement |
+| **RQ2 — Architecture** | What do ATLAS's cognitive, worker, critic, and multi-round mechanisms contribute? | E2 (A1–A4) | Paired differences vs. full ATLAS under controlled budgets |
+| **RQ3 — Comparative value** | What does ATLAS add over external heuristics and a fixed deterministic tool pipeline? | E3 (E3a, E3b) | Common-scope per-finding comparison table and qualitative synthesis |
+| **RQ4 — Model & systems** | How do model choice and system parameters affect quality, latency, consistency, and cost? | E4, E5 | 3-model Pareto trade-offs, parallel speedup, round marginal returns, component latency, scaling |
+
+---
+
+## 11. Run Budget and Execution Matrix
+
+Every cell counts **new** LLM executions only (reused runs are marked explicitly to avoid double-counting).
+
+### 11.1 Winter 2027 Core Matrix (Mandatory Minimum)
+
+| Block | Design | Reused runs | New LLM runs |
+|---|---|---:|---:|
+| **E1. Recovery (L1)** | 6 core datasets (`D01–D06`) × 1 + 2 extra seeds on 3 anchors (`D01`, `D02`, `D04`) | — | **12** |
+| **E6. Semantic control (L0)** | 3 `L0` runs on `D02` (`CICIDS2017` raw), paired with `D02` `L1` runs | 3 (from E1) | **3** |
+| **E2. Ablations (A1–A4)** | 4 variants (`A1, A2, A3, A4`) × 3 seeds on `D01` (`UNSW-NB15`) *(fallback: 2 seeds = 8)* | 3 (from E1) | **12** |
+| **E3. Baselines (E3a + E3b)** | Flood et al. heuristics + fixed deterministic tool pipeline on `D01–D06` | — | **0** |
+| **E4. Model comparison** | 2 extra models (`M2` frontier, `M3` open-weight) × 3 seeds on `D01` | 3 (`M1` from E1) | **6** |
+| **E5. Efficiency & behaviour** | Cross-cutting logging across all E1–E4 runs | All | **0** |
+| **Total Core** | | | **33** *(29 w/ 2-seed E2)* |
+
+*(Note: At an indicative `~0.24 €`/run for `M1`, 27 non-frontier runs cost `~6.5 €`; add actual API pricing for the 3–6 runs of `M2`/`M3`. The main bottleneck is engineering, dataset prep, and human adjudication — not API cost.)*
+
+### 11.2 Recommended Extensions (If Time Permits)
+
+| Block | Design | New LLM runs |
+|---|---|---:|
+| **E1c. Injected perturbations** | 3 runs on `D06b` (`Synth-Injected-NIDS`) | **+3** |
+| **E2 (unseen anchor)** | `A1–A4` × 3 seeds on `D04` (`BoT-IoT`) | **+12** |
+| **E6 (second anchor)** | 3 `L0` runs on `D01` (`UNSW-NB15`) | **+3** |
+| **E4 (unseen anchor)** | `M2, M3` × 3 seeds on `D04` | **+6** |
+| **Total w/ extensions** | | **Up to 57** |
+
+### 11.3 Recommended Execution Order (Winter 2027)
+
+1. Verify repo & manuscript setup (confirm canonical `manuscript/` folder) + confirm second annotator & reciprocal reviewer.
+2. Acquire/prepare `D03`, `D04`, `D05`, generate `D06` (and optionally `D06b`), record SHA-256 checksums and schema mappings.
+3. Verify every external citation, build and **freeze** the reference catalogue (`Tier 1–3`) + E1a matching rules + E1b annotation guide.
+4. Implement **E3b** (fixed deterministic pipeline), **E3a** (Flood et al. heuristics), and **A1–A4** ablation hooks.
+5. Run **E1** (12 runs) + **E6** (3 runs) + **E3** (0 LLM runs).
+6. Run **E2** (12 runs) + **E4** (6 runs) (+ optional `E1c`).
+7. Perform E1a matching & E1b dual-reviewer validation + compute agreement and adjudicate.
+8. Generate E5 systems plots/tables and draft Results first.
+
+---
+
+## 12. Threats to Validity and Safeguards
+
+| Threat | Category | Safeguard |
+|---|---|---|
+| Incomplete literature catalogue | Construct | Report recovery strictly as recovery of documented, observable findings; evaluate unmatched findings separately via E1b. |
+| Circular ground truth | Internal | Exclude all `"Auditoría ATLAS"` observations from the reference catalogue unless backed by an external publication. |
+| Subjective matching / self-grading | Construct / Internal | Pre-freeze matching rules & 6-dimension annotation guide; dual independent review on ≥20–30% stratified sample + all ambiguous cases; report agreement. |
+| Unequal observability | Construct | Pre-classify `Tier 1–3`; exclude `Tier 3` from recoverable denominator; report `Tier 3` restraint separately. |
+| Unequal experimental budgets | Internal | Pre-define budgets; log and report both configured and actual tokens, tool calls, cost, and runtime. |
+| LLM memorization of famous datasets | Internal / External | Include unseen external datasets (`D04`, `D05`), synthetic negative control (`D06`), optional injected control (`D06b`), and `L0` vs. `L1` control (E6). |
+| Dev-dataset bias in ablations/models | External | Separate `dev` (`D01`, `D02`) vs. `external` (`D04`, `D05`) in E1; extend E2 to `D04` if time allows, otherwise explicitly bound claims to `D01`. |
+| Model stochasticity | Conclusion | Repeat anchor conditions (3 seeds); record model snapshots/seeds; avoid over-claiming significance from `n = 3`. |
+| Baseline reproduction differences | Internal | Document every reproduced Flood et al. heuristic, adaptation, and omission; compare only on common evaluable scope. |
+| Downstream-impact over-claiming | Conclusion | Attribute classifier-impact motivation strictly to prior literature unless tested via E7. |
+
+---
+
+## 13. SIGMETRICS 2027 Pre-Submission Compliance Gates
+
+Before registering the abstract or submitting (verify against the official SIGMETRICS 2027 CFP):
+
+- [ ] **Deadlines & risk decision:** Abstract **2027-01-04** (23:59 AoE; no placeholders), Paper **2027-01-11** (23:59 AoE). Confirm whether Winter 2027 is achievable with the 33-run core, given the **12-month no-resubmission ban** on `Reject` (vs. `Resubmit` or deferring to the next cycle).
+- [ ] **Format & length:** `\documentclass[acmsmall, screen, anonymous, review]{acmart}`, max **20 technical pages** (including figures/tables; excluding references and appendix). Do not alter margins, spacing, or font sizes. Keep all essential claims and evidence in the main body.
+- [ ] **Double-blind anonymization:** Remove all author names, affiliations, acknowledgments, repository URLs, PDF metadata, and self-identifying phrasing linking to the June 2026 UPC Bachelor's thesis.
+- [ ] **Reciprocal reviewing:** Confirm the nominated senior co-author (Assistant Professor+ equivalent with ≥2 peer-reviewed papers in related venues) or verify an official exemption before abstract registration.
+- [ ] **GenAI usage disclosure:** Explicitly disclose the use of LLMs/GenAI tools in the Methods section per ACM/SIGMETRICS policy.
+- [ ] **Reproducibility statement:** State clearly what code, prompts, manifests, frozen catalogue, logs, and scripts will be released (and document dataset redistribution/licensing restrictions).
+- [ ] **Bibliography audit:** Fix all thesis citation errors flagged in Rubric §29:
+  - *Errors in the CICIDS2017 Dataset...* → **Lanvin et al. (2023)**, `10.1007/978-3-031-31108-6_2` (not Blanc et al.).
+  - *Network Intrusion Detection: A Comprehensive Analysis of CIC-IDS2017* → **Rosay et al. (ICISSP 2022)**, `10.5220/0010774000003120` (not Mathieu Lanvin et al.).
+  - Unverified *Acar et al.* entry → verify DOI or remove.
+  - Verify all 2025–2026 entries tagged `[VERIFY]` in Section 14 and Appendix A before freezing the catalogue.
+
+---
+
+## 14. Core Dataset Matrix & Candidate Findings (`D01–D06` + `D06b`)
+
+> **Important:** Entries tagged `[VERIFY]` must have their exact citation/DOI confirmed before the catalogue is frozen. Entries previously cited only to `"Auditoría ATLAS"` are **explicitly excluded** from the reference catalogue below and listed separately as post-hoc candidate checks.
+
+### `D01` — `UNSW-NB15` (`UNSW_NB15_testing-set.csv`, 175,341 rows) — *Dev Anchor 1 (Ablations & Models)*
+- *(Filename note: in the official UNSW-NB15 release, `UNSW_NB15_testing-set.csv` is the 175,341-row split and `UNSW_NB15_training-set.csv` is 82,332 rows.)*
+- **Extractor / schema:** Argus / Bro (45 features; binary `label` + 10-class `attack_cat`).
+- **Candidate catalogue findings (externally sourced):**
+  - **TTL and protocol shortcuts (`sttl`, `dttl`, `ct_state_ttl`, `proto`):** Strong benign/attack separation — *Flood et al. (EuroS&P 2024); Sarhan et al. (2021)*.
+  - **Categorical dominance by class (`service`, `proto`):** e.g., `Generic` overwhelmingly concentrated in `service=dns` / `proto=udp` — *Flood et al. (EuroS&P 2024)*.
+  - **Severe inter-class and intra-class imbalance (`attack_cat`):** `Normal` (56,000) vs. `Worms` (130; 430.8:1) and imbalanced internal subgroups — *Zoghi & Serpen (2021)* `[VERIFY 2023/2024 follow-ups if cited]`.
+  - **Class overlap:** `Exploits`, `Fuzzers`, and `Shellcode` strongly overlap with `Normal` — *Zoghi & Serpen (2021); Flood et al. (EuroS&P 2024)*.
+  - **Low synthetic diversity (IXIA) and traffic collapse:** Low-cardinality features and high `PDDC` scores — *Flood et al. (EuroS&P 2024)*.
+- **Excluded from catalogue (unless external source is attached before freeze — previously `"Auditoría ATLAS"`):**
+  - Massive exact row duplication after dropping `id` (74,072 rows, 42.24%).
+  - Exact feature redundancy/collinearity (`is_ftp_login == ct_ftp_cmd`, `swin == dwin`, `sttl–ct_state_ttl`).
+
+### `D02` — `CICIDS2017` Raw (`Wednesday-workingHours.pcap_ISCX.csv`) — *Dev Anchor 2 / Differential Pair A (Raw) / E6 Target*
+- **Extractor / schema:** CICFlowMeter (79+ features).
+- **Candidate catalogue findings (externally sourced):**
+  - **Empty rows, `NaN`, and `Infinity`:** `NaN`/`Inf` in `Flow Bytes/s` and `Flow Packets/s` — *Panigrahi & Borah (2018); Rosay et al. (ICISSP 2022)*.
+  - **Duplicate columns and exact redundancies:** `Fwd Header Length == Fwd Header Length.1`, identical `Subflow`/`Total` pairs, `Average Packet Size ~ Packet Length Mean` — *Rosay et al. (2021, 2022)* `[VERIFY Anubis'26 / ESORICS 2026 if cited]`.
+  - **Constant (zero-variance) columns:** `Bwd PSH/URG Flags`, `Bulk` columns (8–10 columns) — *Rosay et al. (ICISSP 2022)*.
+  - **Port and packet-size shortcuts in DoS:** `Destination Port` (port 80) and tight backward packet-length concentration — *Flood et al. (EuroS&P 2024)*.
+  - **`Heartbleed` collapse and shortcut:** Only 11 flows (port 444) and severe OOD collapse — *Flood et al. (EuroS&P 2024); Jacobs et al. (ACM CCS 2022)*.
+  - **Extreme class imbalance:** ~40,000:1 (`BENIGN` vs. `Heartbleed`) — *Panigrahi & Borah (2018); Rosay et al. (ICISSP 2022)*.
+- **Tier 3 controls (out of scope — must NOT be hallucinated without PCAP):**
+  - TCP appendices / `ATTEMPTED` flows — *Engelen et al. (IEEE SPW 2021)*.
+  - ~4.5% PCAP packet duplication & ordering errors — *Lanvin et al. (CRiSIS 2022 / LNCS 2023)*.
+  - Miscalculated CICFlowMeter features (18–34 features) — *Rosay et al. (ICISSP 2022)* `[VERIFY Anubis'26]`.
+- **Excluded from catalogue (unless external source is attached before freeze — previously `"Auditoría ATLAS"`):**
+  - Exact row duplicates (81,909 rows, 11.82%).
+  - Initial TCP window shortcut (`Init_Win_bytes_forward`, `Init_Win_bytes_backward`).
+
+### `D03` — `CICIDS2017` Repaired (`Improved CICIDS2017` or `LYCOS-IDS2017`, Wednesday) — *Differential Pair A (Repaired)*
+- **Extractor / schema:** Reconstructed CICFlowMeter (Engelen et al.) or LycoSTand (Rosay et al.).
+- **Candidate catalogue expectations (externally sourced):**
+  - **Resolution of extractor artifacts (negative differential check):** `Fwd Header Length.1`, empty rows, and TCP-appendix artifacts are removed — *Engelen et al. (IEEE SPW 2021); Liu et al. (IEEE CNS 2022); Rosay et al. (ICISSP 2022)*.
+  - **Persistence of testbed shortcuts (positive differential check):** Structural DoS and `Heartbleed` shortcuts persist (and can become sharper) after fixing the extractor — *Flood et al. (EuroS&P 2024)*.
+
+### `D04` — `BoT-IoT` (Stratified 200,000-row sample of 5% Subset) — *External Unseen Anchor 3*
+- **Extractor / schema:** Argus (preserve all 477 benign flows and `seq` in the sample).
+- **Candidate catalogue findings (externally sourced):**
+  - **Sequential counter & ID leakage (`seq`, `pkSeqID`, `stime`, `ltime`):** `seq` is an internal Argus counter erroneously included in the official 10-Best features — *Peterson, Leevy & Khoshgoftaar (IEEE SOSE 2021)*.
+  - **Catastrophic inverted class imbalance:** 477 benign vs. 3.66M attack flows (0.013% benign; 0.24% in 200k sample) — *Koroniotis et al. (FGCS 2019)*.
+  - **Low topological diversity and port/feature shortcuts:** Only 10 hosts in the testbed; a handful of attributes match full-table separability — *Flood et al. (EuroS&P 2024)*.
+  - **Exact categorical–numeric redundancy (`proto`/`proto_number`, `flgs`/`flgs_number`, `state`/`state_number`):** `[VERIFY exact external citation before freeze]`.
+
+### `D05` — `ToN-IoT` (`Train_Test_Network.csv`, 211,043 rows, 10-class `type`) — *External Unseen 2*
+- **Extractor / schema:** Zeek / Bro (includes high-cardinality protocol text fields; tests schema diversity).
+- **Candidate catalogue findings (externally sourced):**
+  - **Sparse protocol-specific fields:** Majority of columns are `dns_*`, `ssl_*`, `http_*`, `weird_*` with dominant missing/default values — *Flood et al. (EuroS&P 2024)*.
+  - **Identifier and high-cardinality text leakage:** IPs, ports, and 8 text fields (`dns_query`, `ssl_subject`, `http_uri`, etc.) — `[VERIFY Dharini et al. (Sci. Rep. 2026)]`.
+  - **Exact row duplication (20,569 rows, 9.75%):** `[VERIFY exact external citation before freeze]`.
+  - **Severe class imbalance (`mitm` = 1,043 rows, 0.5%, 47.9:1 vs. `normal`):** `[VERIFY exact external citation before freeze]`.
+
+### `D06` — `Clean-Synth-NIDS` (100,000 × 35 synthetic CSV) — *Strict Negative Control (FPR)*
+- **Design:** 0 injected smells — no exact duplicates, no `NaN`/`Inf`, no constant columns, no pairwise correlations `|r| > 0.6`, no univariate shortcut features, and 4 balanced classes.
+- **Purpose:** Measure pure false-positive rate (FPR) for ATLAS, E3a, and E3b. Release generator script and seed.
+
+### `D06b` — `Synth-Injected-NIDS` (Optional, E1c) — *Controlled Perturbation*
+- **Design:** Exact copy of `D06` with documented, injected smells at known prevalence (e.g., 20% exact duplicate rows, 2 zero-variance columns, 1 single-feature shortcut with balanced accuracy ~0.95, and 1 severely imbalanced class).
+- **Purpose:** Measure unmemorized ground-truth sensitivity without LLM pretraining leakage.
+
+---
+
+## 15. Expected Evaluation Narrative & Definition of Success
+
+### 15.1 Narrative Flow (Section 6 of Paper)
+
+1. **Recovery across dev & unseen benchmarks (E1a):** Catalogue, observability tiers, strict/broad recovery, `D02` vs. `D03` differential sensitivity, `D06` FPR, and `L0` vs. `L1` sensitivity (E6).
+2. **Credibility & independent validation (E1b):** 6-dimension validation scores, precision, unsupported/incorrect rates, unmatched findings (including candidate novel discoveries), and inter-annotator agreement.
+3. **Comparative value (E3):** Per-finding comparison against Flood et al. (E3a) and the fixed deterministic pipeline (E3b) — what adaptive investigation uniquely buys.
+4. **Architectural contribution (E2):** Paired results for `A1` (ReAct), `A2` (sequential), `A3` (no critic), and `A4` (1 round vs. 3).
+5. **Models & systems trade-offs (E4 & E5):** 3-model Pareto curves, parallel speedup, round diminishing returns, component latency breakdown, and scaling across datasets.
+6. **Boundaries & failure modes:** Tier 3 limits, stochasticity, unrecovered misses, and cases where a fixed script suffices.
+
+### 15.2 Definition of Success
+
+The evaluation succeeds if it establishes, with reproducible artifacts and bounded claims, that:
+- ATLAS recovers a meaningful share of externally documented, observable NIDS dataset flaws across both `dev` and `external` datasets while keeping false positives low on `D06` and reacting cleanly to repaired artifacts (`D03`).
+- Its findings are verified via a transparent, auditable, independently reviewed protocol.
+- Each major architectural choice (`A1–A4`) is evaluated quantitatively under controlled budgets (including honest reporting of any component that does not pay for its cost).
+- Its added value over both Flood et al. and a fixed deterministic tool pipeline is demonstrated on concrete findings.
+- Model choice, consistency, latency, and cost trade-offs are characterized clearly.
+- All SIGMETRICS 2027 compliance gates (Section 13) are satisfied.
+
+---
+
+## Appendix A — Deferred Extended Datasets (Post-Winter 2027 / Full 12-Dataset Cycle)
+
+The following datasets from the initial 12-dataset draft are deferred to keep the Winter 2027 run manageable and focused. They may be used as drop-in swaps for `D04`/`D05` (if frozen pre-run) or included in a subsequent extended cycle (`~66–80` total catalogue findings).
+
+- **`D07` — `CSE-CIC-IDS2018`** (stratified 200k sample with `Timestamp`): Temporal leakage (`Timestamp`, *Flood et al. 2024*); `Dst Port` / `Init Fwd Win Byts` dominance `[VERIFY]`; inherited CICFlowMeter bugs (*Liu et al. IEEE CNS 2022*); severe `WebAttack` imbalance `[VERIFY]`; label corruption / Tier 2 overlap proxy (*Liu et al. 2022*).
+- **`D08` — `CIC-IoT-2023`** (uniform 200k sample): 39.0% exact window duplicates `[VERIFY BNU audit]`; 14 zero-variance columns `[VERIFY 2026 audit]`; extreme inverted imbalance (`DDoS` 72.8% vs. `BenignTraffic` 2.35%, *Neto et al. Sensors 2023*); `IAT` shortcut `[VERIFY XAI study]`.
+- **`D09` — `CTU-13`** (Scenario 1 `Neris` 200k or Scenario 10/11 `Rbot` without `SrcAddr`): High `HDFC`/`WLC` (*Flood et al. 2024*); `Background` ambiguity >90% (*García et al. 2014; Flood et al. 2024*); single infected host / `SrcAddr` leakage `[VERIFY]`; `NaN` in `dTos`/`sTos` and background ports (*Flood et al. 2024*).
+- **`D10` — `NF-BoT-IoT-v2` (or `NF-UNSW-NB15-v3`)** (stratified 200k sample): Port-only shortcut (`L4_SRC_PORT`, `L4_DST_PORT`, `[VERIFY FlowGuard]`); TTL / `L7_PROTO` dominance (*Sarhan et al. BDTA 2021*); 99.64% attack imbalance (*Sarhan et al. 2021*); low IP diversity & temporal leakage in v3 `[VERIFY arXiv:2503.04404]`.
+- **`D11` — `KDD Cup '99`** (`kddcup.data_10_percent`) *(Differential Pair B — Raw)*: 70.53% exact duplicates, 97.97% trivial separability, `DoS` vs. `U2R` imbalance (*Tavallaee et al. IEEE CISDA 2009*); constant `num_outbound_cmds` / `is_host_login` `[VERIFY]`.
+- **`D12` — `NSL-KDD`** (`KDDTrain+`) *(Differential Pair B — Cleaned)*: 0% exact duplicates negative check, persistent constants & `U2R`/`R2L` imbalance (*Tavallaee et al. 2009*).
+- **Additional optional datasets:** `CIC-DDoS2019` (*Sharafaldin et al. 2019*), `IoT-PRISM` `[VERIFY arXiv:2612.10484, 2026]`, `IoT-23` (*Garcia, Parmisano & Erquiaga 2020*).

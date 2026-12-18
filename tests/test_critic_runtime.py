@@ -188,6 +188,7 @@ def test_run_critic_skips_final_round_before_calling_llm(tmp_path: Path):
         model_name="gpt-4.1-mini",
         log_dir=str(tmp_path / "critic_runs"),
         is_final_round=True,
+        skip_final_round=True,
     )
 
     assert bundle["component_run"]["status"] == "skipped"
@@ -423,7 +424,7 @@ def test_run_critic_computes_multi_round_history_deltas_and_coverage(tmp_path: P
 
     assert "ACTIVE_HYPOTHESIS_GAPS:" in bundle["prompt_text"]
     assert "gap-c" in bundle["prompt_text"]
-    assert "SELECTION_AND_TOOL_COVERAGE:" in bundle["prompt_text"]
+    assert "CUMULATIVE_COVERAGE_AND_MEMORY:" in bundle["prompt_text"]
     assert '"hyp-2"' in bundle["prompt_text"]
-    assert "unused_tools" in bundle["prompt_text"]
+    assert "unused_enabled_tools" in bundle["prompt_text"]
     assert "TARGET MODULE RESPONSIBILITIES" in bundle["prompt_text"]

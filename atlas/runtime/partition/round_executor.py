@@ -400,6 +400,10 @@ def execute_round(
     shared_runtime_dataset: dict[str, Any] | None = None,
     batch_evidence_store: BatchEvidenceStore | None = None,
     worker_step_protocol: str = "adaptive",
+    max_rounds: int | None = None,
+    critic_model_name: str | None = None,
+    dataset_metadata: dict[str, Any] | None = None,
+    allow_critic_early_stop: bool = False,
 ) -> dict[str, Any]:
     round_start_time = perf_counter()
     phase_start("round", batch_id=batch_id, round_id=round_id)
@@ -425,6 +429,36 @@ def execute_round(
             return []
         return list(module_bucket.get("prompt_snippets", []) or [])
 
+    def _active_directives_for(module_name: str) -> list[dict[str, Any]]:
+        module_bucket = critic_guidance_by_module.get(module_name, {})
+        if not isinstance(module_bucket, dict):
+            return []
+        return [dict(d) for d in (module_bucket.get("active_directives") or []) if isinstance(d, dict)]
+
+    def _router_directives_for(target_hypothesis_id: str) -> list[dict[str, Any]]:
+        return [
+            d for d in _active_directives_for("router")
+            if not d.get("hypothesis_ids") or target_hypothesis_id in d.get("hypothesis_ids", [])
+        ]
+
+    def _state_manager_notes_for(target_hypothesis_id: str) -> list[str]:
+        notes: list[str] = []
+        for d in _active_directives_for("state_manager"):
+            hids = d.get("hypothesis_ids") or []
+            if hids and target_hypothesis_id not in hids:
+                continue
+            instr = str(d.get("instruction") or "").strip()
+            action = str(d.get("action") or "").strip()
+            if instr:
+                notes.append(f"[{action}] {instr}")
+        return notes
+
+    runtime_directives = [
+        dict(d) for d in (critic_guidance_context.get("runtime_directives") or [])
+        if isinstance(d, dict)
+    ]
+    applied_runtime_directives: list[dict[str, Any]] = []
+
     analysis_bundle = initial_hypothesis_bundle
     if analysis_mode != "initial":
         analysis_iteration_context = build_analysis_iteration_context(
@@ -448,12 +482,63 @@ def execute_round(
         dict(analysis_bundle.get("parsed_output", {}) or {}),
         current_state,
     )
+    # Apply LLM-issued cooldown_hypothesis runtime directives with starvation guard.
+    from atlas.components.state_manager.contracts import TERMINAL_HYPOTHESIS_STATUSES
+    cooldown_ids: set[str] = set()
+    rotation_slot_ids: list[str] = []
+    for rdir in runtime_directives:
+        raction = str(rdir.get("action") or "").strip()
+        if raction == "cooldown_hypothesis":
+            for hid in rdir.get("hypothesis_ids") or []:
+                cooldown_ids.add(str(hid).strip())
+        elif raction == "reserve_rotation_slot":
+            for hid in rdir.get("hypothesis_ids") or []:
+                cleaned = str(hid).strip()
+                if cleaned and cleaned not in rotation_slot_ids:
+                    rotation_slot_ids.append(cleaned)
+
+    if cooldown_ids and isinstance(candidate_hypothesis_set.get("hypotheses"), list):
+        all_hyps = list(candidate_hypothesis_set["hypotheses"])
+        remaining_open = [
+            h for h in all_hyps
+            if isinstance(h, dict)
+            and str(h.get("hypothesis_id") or "").strip() not in cooldown_ids
+            and str(h.get("current_status") or "").strip().lower() not in TERMINAL_HYPOTHESIS_STATUSES
+        ]
+        if len(remaining_open) >= max(1, int(selection_budget)):
+            candidate_hypothesis_set["hypotheses"] = [
+                h for h in all_hyps
+                if not isinstance(h, dict)
+                or str(h.get("hypothesis_id") or "").strip() not in cooldown_ids
+            ]
+            applied_runtime_directives.append({
+                "action": "cooldown_hypothesis",
+                "hypothesis_ids": sorted(cooldown_ids),
+                "status": "applied",
+            })
+        else:
+            applied_runtime_directives.append({
+                "action": "cooldown_hypothesis",
+                "hypothesis_ids": sorted(cooldown_ids),
+                "status": "skipped_starvation_guard",
+            })
+
     ranking_state_min = build_round_ranking_state(
         current_state,
         round_id=round_id,
         selection_budget=selection_budget,
         critic_guidance=_critic_snippets_for("hypothesis_ranking"),
     )
+    if rotation_slot_ids:
+        constraints = list(ranking_state_min.get("round_constraints") or [])
+        for hid in rotation_slot_ids[: max(1, int(selection_budget))]:
+            constraints.append(f"reserve_rotation_slot={hid}")
+        ranking_state_min["round_constraints"] = constraints
+        applied_runtime_directives.append({
+            "action": "reserve_rotation_slot",
+            "hypothesis_ids": rotation_slot_ids[: max(1, int(selection_budget))],
+            "status": "applied",
+        })
     ranking_bundle = run_hypothesis_ranking(
         candidate_hypothesis_set,
         ranking_state_min,
@@ -513,10 +598,29 @@ def execute_round(
         ranking_decision_min=ranking_output,
         investigation_hypothesis_set=candidate_hypothesis_set,
     )
+    planner_critic_guidance = list(_critic_snippets_for("planner"))
+    selected_set = set(selected_hypothesis_ids)
+    for r_dir in _active_directives_for("hypothesis_ranking"):
+        r_tools = [str(t).strip() for t in (r_dir.get("tool_names") or []) if str(t or "").strip()]
+        r_feats = [str(f).strip() for f in (r_dir.get("feature_names") or []) if str(f or "").strip()]
+        r_hids = [str(h).strip() for h in (r_dir.get("hypothesis_ids") or []) if str(h or "").strip() in selected_set]
+        if (r_tools or r_feats) and r_hids:
+            did = str(r_dir.get("directive_id") or "").strip()
+            instr = str(r_dir.get("instruction") or "").strip()
+            if instr and not any(did and did in existing for existing in planner_critic_guidance):
+                tags = ["hyp=" + ",".join(r_hids)]
+                if r_tools:
+                    tags.append("tools=" + ",".join(r_tools))
+                if r_feats:
+                    tags.append("features=" + ",".join(r_feats))
+                planner_critic_guidance.append(
+                    f"[{did}|CARRYOVER|scope] ({'; '.join(tags)}): {instr}"
+                )
+
     planner_round_context = build_planner_context(
         selected_hypothesis_context,
         round_id,
-        critic_guidance=_critic_snippets_for("planner"),
+        critic_guidance=planner_critic_guidance,
         semantic_substrate=semantic_substrate,
         overview_summary_min=dict(semantic_bundle.get("overview_summary_min", {}) or {}),
     )
@@ -605,15 +709,21 @@ def execute_round(
                 )
                 if already_verified:
                     router_context_min["already_verified_pairs"] = already_verified
+            router_directives = _router_directives_for(hypothesis_id)
+            router_kwargs: dict[str, Any] = {
+                "batch_id": batch_id,
+                "round_id": round_id,
+                "llm_callable": _llm_callable_for(llm_callables, "router"),
+                "model_name": model_name,
+                "temperature": temperature,
+                "caller_mode": caller_mode,
+            }
+            if router_directives:
+                router_kwargs["critic_directives"] = router_directives
             router_bundle = run_router(
                 planner_strategy,
                 router_context_min,
-                batch_id=batch_id,
-                round_id=round_id,
-                llm_callable=_llm_callable_for(llm_callables, "router"),
-                model_name=model_name,
-                temperature=temperature,
-                caller_mode=caller_mode,
+                **router_kwargs,
             )
             _require_component_ok(
                 "router",
@@ -698,15 +808,21 @@ def execute_round(
                 )
                 if already_verified:
                     router_context_min["already_verified_pairs"] = already_verified
+            router_directives = _router_directives_for(hypothesis_id)
+            router_kwargs: dict[str, Any] = {
+                "batch_id": batch_id,
+                "round_id": round_id,
+                "llm_callable": _llm_callable_for(llm_callables, "router"),
+                "model_name": model_name,
+                "temperature": temperature,
+                "caller_mode": caller_mode,
+            }
+            if router_directives:
+                router_kwargs["critic_directives"] = router_directives
             router_bundle = run_router(
                 planner_strategy,
                 router_context_min,
-                batch_id=batch_id,
-                round_id=round_id,
-                llm_callable=_llm_callable_for(llm_callables, "router"),
-                model_name=model_name,
-                temperature=temperature,
-                caller_mode=caller_mode,
+                **router_kwargs,
             )
             _require_component_ok(
                 "router",
@@ -969,6 +1085,10 @@ def execute_round(
             projection_by_hypothesis_id.get(execution_record.hypothesis_id, {})
         )
         try:
+            sm_notes = _state_manager_notes_for(execution_record.hypothesis_id)
+            sm_extra_kwargs: dict[str, Any] = {}
+            if sm_notes:
+                sm_extra_kwargs["closure_and_calibration_notes"] = sm_notes
             state_manager_bundle = run_state_manager(
                 current_state,
                 state_manager_projection,
@@ -987,6 +1107,7 @@ def execute_round(
                     "global_aggregation_summary": global_aggregation_summary,
                 },
                 max_retries=max(1, int(max_worker_retries or 0)),
+                **sm_extra_kwargs,
             )
             _require_component_ok(
                 "state_manager",
@@ -1047,16 +1168,37 @@ def execute_round(
             "terminal_reason": manifest.terminal_reason,
         }
 
+    critic_stop_recommendation: dict[str, Any] | None = None
     if enable_critic:
         selected_state_manager_bundle = state_manager_bundles[-1]
-        selected_hypothesis_id = str(
-            dict(selected_state_manager_bundle.get(
-                "component_run", {}) or {}).get("hypothesis_id") or ""
-        ).strip()
+        override_justifications: list[dict[str, Any]] = []
+        for mod_name, b_out in (
+            ("hypothesis_ranking", ranking_output),
+            ("planner", dict(planner_bundle.get("parsed_output") or {})),
+        ):
+            for ov in b_out.get("critic_override_justifications") or []:
+                if isinstance(ov, dict):
+                    override_justifications.append({"module": mod_name, **ov})
+        for rb in router_bundles:
+            rout = dict(rb.get("parsed_output") or {})
+            for ov in rout.get("critic_override_justifications") or []:
+                if isinstance(ov, dict):
+                    override_justifications.append({"module": "router", **ov})
+
+        prior_directives = list(critic_guidance_context.get("directives") or [])
+        prior_critic_ledger: dict[str, Any] = {}
+        if prior_directives or applied_runtime_directives or override_justifications:
+            prior_critic_ledger = {
+                "source_round_id": str(critic_guidance_context.get("source_round_id") or ""),
+                "prior_directives": prior_directives,
+                "applied_runtime_directives": applied_runtime_directives,
+                "module_override_justifications": override_justifications,
+            }
+
         critic_bundle = run_critic(
             selected_state_manager_bundle,
             llm_callable=_llm_callable_for(llm_callables, "critic"),
-            model_name=model_name,
+            model_name=critic_model_name or model_name,
             temperature=temperature,
             caller_mode=caller_mode,
             is_final_round=is_final_round,
@@ -1066,6 +1208,14 @@ def execute_round(
                 if prior_round_manifests is not None
                 else ([previous_round_manifest] if previous_round_manifest is not None else [])
             ),
+            round_index=round_index,
+            max_rounds=max_rounds,
+            selection_budget=selection_budget,
+            batch_evidence_store=batch_evidence_store,
+            all_state_manager_bundles=state_manager_bundles,
+            global_aggregation_summary=global_aggregation_summary,
+            prior_critic_ledger=prior_critic_ledger or None,
+            dataset_metadata=dataset_metadata,
             round_component_bundles={
                 "semantic_extraction": semantic_bundle,
                 "investigation_analysis": analysis_bundle,
@@ -1084,6 +1234,30 @@ def execute_round(
         )
         manifest.critic_run_path = _artifact_path(critic_bundle)
 
+        critic_payload = dict(critic_bundle.get("critic_observations_payload") or {})
+        c_verdict = str(critic_payload.get("round_verdict") or "").strip()
+        c_runtime_stop = any(
+            isinstance(d, dict) and d.get("target_module") == "runtime" and d.get("action") == "stop_early"
+            for d in (critic_payload.get("directives") or [])
+        )
+        if not is_final_round and (c_verdict in {"CONVERGED", "PLATEAU"} or c_runtime_stop):
+            reason_code = (
+                f"critic_{c_verdict.lower()}"
+                if c_verdict in {"CONVERGED", "PLATEAU"}
+                else "critic_stop_early"
+            )
+            eligible = (c_verdict == "CONVERGED") or (round_index >= 2)
+            critic_stop_recommendation = {
+                "round_id": round_id,
+                "round_verdict": c_verdict or "CONTINUE",
+                "reason_code": reason_code,
+                "rationale": str(critic_payload.get("round_verdict_rationale") or ""),
+                "eligible": eligible,
+                "enforced": bool(allow_critic_early_stop and eligible),
+            }
+            if allow_critic_early_stop and eligible and not manifest.terminal_reason:
+                manifest.terminal_reason = reason_code
+
     manifest.status = "completed"
     manifest.end_state_version = int(current_state.get("state_version") or 0)
     phase_end("round", elapsed_s=perf_counter() - round_start_time,
@@ -1097,10 +1271,11 @@ def execute_round(
         "aggregation_bundles": aggregation_bundles,
         "state_manager_bundles": state_manager_bundles,
         "critic_bundle": critic_bundle,
+        "critic_stop_recommendation": critic_stop_recommendation,
         "global_aggregation_summary": global_aggregation_summary,
         "global_aggregation_bundle": inter_hypothesis_bundle,
         "updated_batch_state": current_state,
         "frozen_snapshot": frozen_snapshot,
         "round_manifest": manifest,
-        "terminal_reason": "",
+        "terminal_reason": manifest.terminal_reason,
     }

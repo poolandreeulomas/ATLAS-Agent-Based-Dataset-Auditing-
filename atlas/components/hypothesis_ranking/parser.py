@@ -51,7 +51,9 @@ def parse_hypothesis_ranking_response(response_text: str) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError("ranking_decision must be a JSON object")
 
-    if set(payload.keys()) != TOP_LEVEL_FIELDS:
+    keys = set(payload.keys())
+    optional_fields = {"critic_override_justifications"}
+    if not (TOP_LEVEL_FIELDS <= keys <= (TOP_LEVEL_FIELDS | optional_fields)):
         raise ValueError(
             "hypothesis ranking response must contain exactly batch_id, round_id, selected_hypothesis_ids, deferred_hypothesis_ids, selection_rationales"
         )

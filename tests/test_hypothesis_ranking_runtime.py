@@ -133,10 +133,8 @@ def test_build_hypothesis_ranking_prompt_renders_advisory_guidance_section():
         critic_guidance=["Keep allocating attention to the productive line."],
     )
 
-    # The prompt must include critic guidance and make clear it is advisory.
-    assert "=== CRITIC GUIDANCE ===" in prompt
-    # Must be advisory: not a hard constraint.
-    assert "NOT a hard constraint" in prompt
+    assert "=== CRITIC DIRECTIVES (COMPLY-OR-EXPLAIN) ===" in prompt
+    assert "critic_override_justifications" in prompt
     # The actual guidance snippet must appear.
     assert "- Keep allocating attention to the productive line." in prompt
 

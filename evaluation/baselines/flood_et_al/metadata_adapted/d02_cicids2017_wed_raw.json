@@ -1,0 +1,13 @@
+{
+  "_comment": "Adapted from upstream metadata/cic/metadata.json for raw Wednesday-workingHours.pcap_ISCX.csv (D02). Preserves exact leading spaces from the MachineLearningCVE header and omits Flow ID/Src IP/Dst IP/Src Port/Timestamp which are absent from this CSV.",
+  "drop_fields": [
+    " Destination Port"
+  ],
+  "unique_fields": [],
+  "label_field": " Label",
+  "benign_label": "BENIGN",
+  "dst_port": " Destination Port",
+  "src_bytes": "Total Length of Fwd Packets",
+  "dst_bytes": " Total Length of Bwd Packets",
+  "ignore_ports": [0, 53, 67, 68, 111, 123, 161, 179, 389, 427, 520, 1723, 1900]
+}

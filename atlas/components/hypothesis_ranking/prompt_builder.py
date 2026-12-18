@@ -30,13 +30,10 @@ def _render_critic_guidance_section(critic_guidance: list[str] | None) -> str:
 
     return "\n".join(
         [
-            "=== CRITIC GUIDANCE ===",
-            "Critic guidance represents higher-order observations about investigation behavior across prior rounds.",
-            "These observations are derived from investigation history, ranking history, and investigation outcomes.",
-            "They should be treated as important signals about search quality and epistemic allocation.",
-            "",
-            "Critic guidance is NOT a hard constraint.",
-            "However, it should meaningfully influence allocation decisions when compatible with available evidence.",
+            "=== CRITIC DIRECTIVES (COMPLY-OR-EXPLAIN) ===",
+            "These directives come from the independent Critic judge based on prior rounds' evidence, routing, and coverage.",
+            "Hypothesis Ranking is the primary steering lever: FOLLOW every directive below unless you have a strong evidence-based reason to override it.",
+            "If you override any directive, you MUST add a matching entry in the optional `critic_override_justifications` list: `[{\"directive_id\": \"...\", \"reason\": \"...\"}]`.",
             "",
             *[f"- {snippet}" for snippet in normalized_guidance],
             "",
@@ -140,6 +137,7 @@ def _render_output_contract() -> str:
     }
   ]
 }
+(Optional top-level field ONLY when overriding a critic directive: "critic_override_justifications": [{"directive_id": string, "reason": string}])
 """
 
 def build_hypothesis_ranking_prompt(

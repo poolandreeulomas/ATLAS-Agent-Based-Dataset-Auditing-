@@ -40,6 +40,7 @@ def build_router_prompt(
     prior_response: str | None = None,
     valid_local_context_refs: list[str] | None = None,
     valid_action_classes: list[str] | None = None,
+    critic_directives: list[dict[str, Any]] | None = None,
 ) -> str:
     hypothesis_id = projected_planner_strategy.get("hypothesis_id", "")
     max_tasks = projected_router_context.get("execution_budget", {}).get("max_tasks", 0)
@@ -153,6 +154,26 @@ def build_router_prompt(
             "=== REDUCED ROUTING CONTEXT ===",
             _render_json_block(projected_router_context),
         ]
+    if critic_directives:
+        formatted = []
+        for item in critic_directives:
+            if not isinstance(item, dict):
+                continue
+            did = str(item.get("directive_id") or "").strip()
+            action = str(item.get("action") or "").strip()
+            instr = str(item.get("instruction") or "").strip()
+            rat = str(item.get("rationale") or "").strip()
+            if instr:
+                suffix = f" — Why: {rat}" if rat else ""
+                formatted.append(f"- [{did}|HIGH|{action}]: {instr}{suffix}")
+        if formatted:
+            lines.extend([
+                "",
+                "=== CRITICAL ROUTING DIRECTIVES (COMPLY-OR-EXPLAIN) ===",
+                "Only critical (high-priority) routing directives are forwarded here.",
+                "Address each directive in your `worker_tasks` decomposition and `allowed_actions`, OR include an optional top-level `critic_override_justifications` list: `[{\"directive_id\": \"...\", \"reason\": \"...\"}]`.",
+                *formatted,
+            ])
     if repair_note:
         lines.extend([
             "",

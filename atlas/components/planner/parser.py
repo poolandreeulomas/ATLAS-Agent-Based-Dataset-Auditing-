@@ -49,7 +49,9 @@ def parse_planner_response(response_text: str) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError("planner_round_output must be a JSON object")
 
-    if set(payload.keys()) != TOP_LEVEL_FIELDS:
+    keys = set(payload.keys())
+    optional_fields = {"critic_override_justifications"}
+    if not (TOP_LEVEL_FIELDS <= keys <= (TOP_LEVEL_FIELDS | optional_fields)):
         raise ValueError(
             "planner response must contain exactly batch_id, round_id, planner_strategies"
         )

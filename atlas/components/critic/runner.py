@@ -7,15 +7,22 @@ from time import perf_counter
 from typing import Any, Callable
 from uuid import uuid4
 
-from atlas.components.critic.contracts import SCHEMA_VERSION, build_critic_observations_payload
+from atlas.components.critic.contracts import (
+    SCHEMA_VERSION,
+    build_critic_final_audit_payload,
+    build_critic_inter_round_payload,
+    build_critic_observations_payload,
+)
 from atlas.components.critic.input_resolver import build_critic_context
-from atlas.components.critic.parser import parse_critic_response
+from atlas.components.critic.parser import is_v3_payload, parse_critic_response
 from atlas.components.critic.prompt_builder import PROMPT_VERSION, build_critic_prompt
 from atlas.components.critic.runtime_artifacts import build_critic_artifact_paths, save_critic_artifacts
 from atlas.components.critic.validator import (
     validate_critic_input_bundle,
     validate_critic_observations_payload,
+    validate_critic_v3_payload,
 )
+from atlas.tools.registry import get_tool_capability_records
 from atlas.utils.openai_response import build_responses_create_kwargs, extract_response_text
 from atlas.runtime.instrumentation import phase_start, phase_end, validation_result, exception
 
@@ -129,19 +136,44 @@ def run_critic(
     replay_of: str | None = None,
     caller_mode: str = "cli",
     is_final_round: bool = False,
+    skip_final_round: bool = False,
+    critic_mode: str | None = None,
     round_component_bundles: dict[str, Any] | None = None,
     prior_state: dict[str, Any] | None = None,
     prior_round_histories: list[dict[str, Any]] | None = None,
+    round_index: int | None = None,
+    max_rounds: int | None = None,
+    selection_budget: int | None = None,
+    batch_evidence_store: Any | None = None,
+    all_state_manager_bundles: list[dict[str, Any]] | None = None,
+    global_aggregation_summary: dict[str, Any] | None = None,
+    prior_critic_ledger: dict[str, Any] | None = None,
+    dataset_metadata: dict[str, Any] | None = None,
+    max_retries: int = 1,
 ) -> dict[str, Any]:
     request_id = f"critic_{uuid4().hex}"
+    effective_mode = critic_mode or ("final_audit" if is_final_round else "inter_round")
+    should_skip = bool(is_final_round and skip_final_round)
     critic_context = build_critic_context(
         state_manager_bundle if isinstance(state_manager_bundle, dict) else {},
         is_final_round=is_final_round,
         round_component_bundles=round_component_bundles,
         prior_state=prior_state,
         prior_round_histories=prior_round_histories,
+        round_index=round_index,
+        max_rounds=max_rounds,
+        selection_budget=selection_budget,
+        batch_evidence_store=batch_evidence_store,
+        all_state_manager_bundles=all_state_manager_bundles,
+        global_aggregation_summary=global_aggregation_summary,
+        prior_critic_ledger=prior_critic_ledger,
+        dataset_metadata=dataset_metadata,
+        critic_mode=effective_mode,
     )
     known_evidence_refs = set(critic_context.pop("known_evidence_refs", []))
+    known_call_ids = set(critic_context.pop("known_call_ids", []))
+    disabled_tools = set(critic_context.pop("disabled_tools", []))
+    critic_dossier = dict(critic_context.get("critic_dossier", {}) or {})
     source_state_manager_run_path = str(
         critic_context.pop("source_state_manager_run_path", "") or ""
     )
@@ -195,52 +227,122 @@ def run_critic(
         "critic_observations_payload was not produced.",
     )
     known_hypothesis_ids = _known_hypothesis_ids(state_manager_bundle)
+    known_tool_names = set(get_tool_capability_records(include_disabled=True).keys())
+    all_known_refs = known_evidence_refs | known_call_ids | known_hypothesis_ids
+    retries_used = 0
 
     start_time = perf_counter()
     phase_start("critic", batch_id=batch_id, round_id=round_id)
-    if input_validation["ok"] and source_state_validation["ok"] and not is_final_round:
-        prompt_text = build_critic_prompt(
-            batch_id=batch_id,
-            round_id=round_id,
-            critic_input_min=critic_input_min,
-            semantic_landscape_summary=semantic_landscape_summary,
-            hypothesis_universe=hypothesis_universe,
-            investigation_history=investigation_history,
-            ranking_history=ranking_history,
-            investigation_outcomes=investigation_outcomes,
-            active_hypothesis_gaps=active_hypothesis_gaps,
-            process_coverage_summary=process_coverage_summary,
-        )
-        try:
-            callable_to_use = llm_callable or _build_openai_critic_callable(
-                model_name, temperature)
-            raw_response_text = str(callable_to_use(prompt_text) or "")
-            parsed_payload = parse_critic_response(raw_response_text)
-            parse_validation = {"ok": True, "errors": [], "warnings": []}
-            critic_observations_payload = _normalize_observations_payload(
-                parsed_payload)
-            observations_validation = validate_critic_observations_payload(
-                critic_observations_payload,
-                expected_batch_id=batch_id,
-                expected_round_id=round_id,
-                known_hypothesis_ids=known_hypothesis_ids,
-                allowed_target_modules=set(),
+    if input_validation["ok"] and source_state_validation["ok"] and not should_skip:
+        callable_to_use = llm_callable or _build_openai_critic_callable(
+            model_name, temperature)
+        repair_note: str | None = None
+        prior_response: str | None = None
+        effective_max_retries = max(0, int(max_retries))
+
+        for attempt in range(effective_max_retries + 1):
+            prompt_text = build_critic_prompt(
+                batch_id=batch_id,
+                round_id=round_id,
+                critic_input_min=critic_input_min,
+                semantic_landscape_summary=semantic_landscape_summary,
+                hypothesis_universe=hypothesis_universe,
+                investigation_history=investigation_history,
+                ranking_history=ranking_history,
+                investigation_outcomes=investigation_outcomes,
+                active_hypothesis_gaps=active_hypothesis_gaps,
+                process_coverage_summary=process_coverage_summary,
+                critic_dossier=critic_dossier,
+                critic_mode=effective_mode,
+                repair_note=repair_note,
+                prior_response=prior_response,
             )
-            if observations_validation["ok"]:
-                critic_observations_payload = build_critic_observations_payload(
-                    batch_id=batch_id,
-                    round_id=round_id,
-                    critic_observations=list(
-                        critic_observations_payload.get("critic_observations", [])),
+            try:
+                raw_response_text = str(callable_to_use(prompt_text) or "")
+            except StopIteration:
+                # Single-response unit-test iterators exhausted on retry: keep prior attempt result.
+                break
+            except Exception as exc:  # pragma: no cover
+                parse_validation = _report_error("runtime", str(exc))
+                exception("critic", exc, round_id=round_id)
+                break
+
+            try:
+                parsed_payload = parse_critic_response(raw_response_text)
+                parse_validation = {"ok": True, "errors": [], "warnings": []}
+            except ValueError as exc:
+                parse_validation = _report_error("raw_response", str(exc))
+                validation_result("critic", parse_validation,
+                                  batch_id=batch_id, round_id=round_id)
+                if attempt < effective_max_retries:
+                    retries_used += 1
+                    repair_note = f"JSON parse error: {exc}"
+                    prior_response = raw_response_text
+                    continue
+                break
+
+            if is_v3_payload(parsed_payload):
+                observations_validation, sanitized = validate_critic_v3_payload(
+                    parsed_payload,
+                    expected_batch_id=batch_id,
+                    expected_round_id=round_id,
+                    expected_mode=effective_mode,
+                    known_hypothesis_ids=known_hypothesis_ids,
+                    known_refs=all_known_refs,
+                    known_tool_names=known_tool_names,
+                    disabled_tools=disabled_tools,
                 )
-        except ValueError as exc:
-            parse_validation = _report_error("raw_response", str(exc))
-            validation_result("critic", parse_validation,
-                              batch_id=batch_id, round_id=round_id)
-        except Exception as exc:  # pragma: no cover
-            parse_validation = _report_error("runtime", str(exc))
-            exception("critic", exc, round_id=round_id)
-    elif input_validation["ok"] and is_final_round:
+                if observations_validation["ok"]:
+                    if effective_mode == "final_audit":
+                        critic_observations_payload = build_critic_final_audit_payload(
+                            batch_id=batch_id,
+                            round_id=round_id,
+                            overall_audit_verdict=str(sanitized.get("overall_audit_verdict") or "NEEDS_CAVEATS"),
+                            overall_rationale=str(sanitized.get("overall_rationale") or ""),
+                            claim_verification_ledger=list(sanitized.get("claim_verification_ledger") or []),
+                            unaddressed_blind_spots=list(sanitized.get("unaddressed_blind_spots") or []),
+                        )
+                    else:
+                        critic_observations_payload = build_critic_inter_round_payload(
+                            batch_id=batch_id,
+                            round_id=round_id,
+                            rubric=dict(sanitized.get("rubric") or {}),
+                            round_verdict=str(sanitized.get("round_verdict") or "CONTINUE"),
+                            round_verdict_rationale=str(sanitized.get("round_verdict_rationale") or ""),
+                            directives=list(sanitized.get("directives") or []),
+                            prior_directive_assessments=list(sanitized.get("prior_directive_assessments") or []),
+                        )
+                    break
+                critic_observations_payload = sanitized
+            else:
+                critic_observations_payload = _normalize_observations_payload(parsed_payload)
+                observations_validation = validate_critic_observations_payload(
+                    critic_observations_payload,
+                    expected_batch_id=batch_id,
+                    expected_round_id=round_id,
+                    known_hypothesis_ids=known_hypothesis_ids,
+                    allowed_target_modules=set(),
+                )
+                if observations_validation["ok"]:
+                    critic_observations_payload = build_critic_observations_payload(
+                        batch_id=batch_id,
+                        round_id=round_id,
+                        critic_observations=list(
+                            critic_observations_payload.get("critic_observations", [])),
+                    )
+                    break
+
+            if attempt < effective_max_retries:
+                retries_used += 1
+                err_msgs = "; ".join(
+                    f"{e.get('field')}: {e.get('message')}"
+                    for e in (observations_validation.get("errors") or [])[:6]
+                )
+                repair_note = f"Validation errors — fix all: {err_msgs}"
+                prior_response = raw_response_text
+                continue
+            break
+    elif input_validation["ok"] and should_skip:
         parse_validation = {"ok": True, "errors": [], "warnings": []}
         observations_validation = {
             "ok": True,
@@ -256,12 +358,21 @@ def run_critic(
     duration_ms = round((perf_counter() - start_time) * 1000.0, 3)
     final_round_gate = {
         "ok": True,
-        "skipped": bool(is_final_round),
-        "status": "skipped_final_round" if is_final_round else "allowed_non_final_round",
+        "skipped": bool(should_skip),
+        "mode": effective_mode,
+        "status": (
+            "skipped_final_round"
+            if should_skip
+            else ("final_audit_round" if is_final_round else "allowed_non_final_round")
+        ),
         "message": (
-            "Critic execution was skipped because the selected round was marked final."
-            if is_final_round
-            else "Critic execution was allowed because the selected round was marked non-final."
+            "Critic execution was skipped because skip_final_round=True."
+            if should_skip
+            else (
+                "Critic executed in final_audit (pre-report judge) mode."
+                if is_final_round
+                else "Critic execution was allowed because the selected round was marked non-final."
+            )
         ),
     }
     validation_report = {
@@ -280,16 +391,26 @@ def run_critic(
         "critic_observations_validation": observations_validation,
         "critic_feedback_validation": observations_validation,
     }
-    status = "skipped" if is_final_round and input_validation["ok"] else (
+    status = "skipped" if should_skip and input_validation["ok"] else (
         "ok" if validation_report["ok"] else "error")
     observations_committed = bool(critic_observations_payload)
     observation_count = len(
         critic_observations_payload.get("critic_observations", []))
+    directive_count = len(
+        critic_observations_payload.get("directives", []))
+    round_verdict = str(critic_observations_payload.get("round_verdict") or "")
+    overall_audit_verdict = str(critic_observations_payload.get("overall_audit_verdict") or "")
+    claim_ledger = critic_observations_payload.get("claim_verification_ledger") or []
+    claim_counts = {
+        k: sum(1 for c in claim_ledger if isinstance(c, dict) and c.get("status") == k)
+        for k in ("VERIFIED", "QUALIFIED", "CONTESTED", "UNSUPPORTED")
+    } if isinstance(claim_ledger, list) and claim_ledger else {}
 
     runtime_metrics = {
         "request_id": request_id,
         "batch_id": batch_id,
         "round_id": round_id,
+        "mode": effective_mode,
         "prompt_version": PROMPT_VERSION,
         "model_name": model_name,
         "temperature": temperature,
@@ -297,6 +418,12 @@ def run_critic(
         "status": status,
         "final_round_gate_status": final_round_gate["status"],
         "observation_count": observation_count,
+        "directive_count": directive_count,
+        "round_verdict": round_verdict,
+        "overall_audit_verdict": overall_audit_verdict,
+        "claim_counts": claim_counts,
+        "retries_used": retries_used,
+        "prompt_chars": len(prompt_text),
         "observations_committed": observations_committed,
         "fresh_execution": replay_of is None,
         "replay_of": replay_of,
@@ -307,6 +434,7 @@ def run_critic(
         "component": "critic",
         "created_at": datetime.now(UTC).isoformat(),
         "request_id": request_id,
+        "mode": effective_mode,
         "prompt_version": PROMPT_VERSION,
         "schema_version": SCHEMA_VERSION,
         "batch_id": batch_id,
@@ -315,6 +443,9 @@ def run_critic(
         "validation_ok": validation_report["ok"],
         "final_round_gate_status": final_round_gate["status"],
         "observation_count": observation_count,
+        "directive_count": directive_count,
+        "round_verdict": round_verdict,
+        "overall_audit_verdict": overall_audit_verdict,
         "observations_committed": observations_committed,
         "model_name": model_name,
         "temperature": temperature,
@@ -351,6 +482,7 @@ def run_critic(
         validation_report=validation_report,
         runtime_metrics=runtime_metrics,
         replay_metadata=replay_metadata,
+        critic_dossier=critic_dossier,
     )
 
     validation_result("critic", validation_report,
@@ -382,6 +514,7 @@ def run_critic(
         "process_signal_summary": process_signal_summary,
         "prompt_text": prompt_text,
         "raw_response_text": raw_response_text,
+        "critic_dossier": critic_dossier,
         "critic_observations_payload": critic_observations_payload,
         "validation_report": validation_report,
         "runtime_metrics": runtime_metrics,

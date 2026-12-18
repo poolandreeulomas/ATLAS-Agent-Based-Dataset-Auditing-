@@ -1,0 +1,22 @@
+{
+  "_comment": "Adapted from upstream metadata/unsw/metadata.json for official UNSW_NB15_testing-set.csv (175,341 rows; note UNSW's famous swapped filename where testing-set.csv is the 175k split and training-set.csv is 82,332 rows — identical schema). Fixed typo is_sm)ips_ports -> is_sm_ips_ports, benign_label Benign -> Normal, added id, removed missing 5-tuple/time columns. dst_port is null (PortTest not applicable).",
+  "drop_fields": [
+    "id",
+    "is_sm_ips_ports",
+    "is_ftp_login",
+    "ct_ftp_cmd",
+    "ct_flw_http_mthd",
+    "label"
+  ],
+  "unique_fields": [
+    "proto",
+    "state",
+    "service"
+  ],
+  "label_field": "attack_cat",
+  "benign_label": "Normal",
+  "dst_port": null,
+  "src_bytes": "sbytes",
+  "dst_bytes": "dbytes",
+  "ignore_ports": [53, 111, 0, 179, 520]
+}

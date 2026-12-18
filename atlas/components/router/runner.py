@@ -130,6 +130,7 @@ def run_router(
     replay_of: str | None = None,
     caller_mode: str = "cli",
     max_retries: int = 1,
+    critic_directives: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     raw_planner_strategy = planner_strategy if isinstance(
         planner_strategy, dict) else {}
@@ -209,6 +210,7 @@ def run_router(
                 prior_response=prior_response,
                 valid_local_context_refs=sorted_refs if repair_note else None,
                 valid_action_classes=sorted_actions if repair_note else None,
+                critic_directives=critic_directives,
             )
             try:
                 raw_response_text = str(callable_to_use(prompt_text) or "")

@@ -6,14 +6,25 @@ import re
 from typing import Any
 
 from atlas.components.critic.contracts import (
+    CRITICAL_ONLY_TARGET_MODULES,
+    MAX_CRITIC_DIRECTIVES,
     MAX_CRITIC_OBSERVATIONS,
+    MAX_INSTRUCTION_CHARS,
     MAX_OBSERVED_ISSUE_CHARS,
     MAX_PROMPT_SNIPPET_CHARS,
     MAX_RATIONALE_CHARS,
     MAX_SUGGESTION_CHARS,
+    VALID_ACTIONS_BY_MODULE,
+    VALID_CLAIM_STATUSES,
     VALID_MODULE_NAMES,
     VALID_OBSERVATION_TYPES,
+    VALID_OVERALL_AUDIT_VERDICTS,
     VALID_PRIORITIES,
+    VALID_PRIOR_OUTCOMES,
+    VALID_REPORT_ACTIONS,
+    VALID_ROUND_VERDICTS,
+    VALID_RUBRIC_AXES,
+    VALID_RUBRIC_VERDICTS,
     VALID_TARGET_MODULES,
 )
 
@@ -80,10 +91,7 @@ _CRITIC_OBSERVATION_FIELDS = {
     "prompt_snippet",
 }
 _FORBIDDEN_SUGGESTION_PATTERNS = {
-    "planning_directive": re.compile(r"\breplan\b|\brerank\b|\bdispatch\b|\bdecompose\b", re.IGNORECASE),
-    "execution_directive": re.compile(r"\bexecute\b|\binvoke\b|\bcall\b.+\btool\b|\buse\b.+\btool\b", re.IGNORECASE),
-    "state_mutation": re.compile(r"\bupdate\b.+\bstate\b|\bmutate\b.+\bstate\b|\bset\b.+\bstatus\b|\bmark\b.+\bresolved\b|\bclose\b.+\bhypothesis\b", re.IGNORECASE),
-    "truth_authority": re.compile(r"\bconfirmed\b|\bproven\b|\bis true\b|\bare true\b", re.IGNORECASE),
+    "state_mutation": re.compile(r"\bmutate\b.+\bcanonical\s+state\b|\boverwrite\b.+\bstate\b", re.IGNORECASE),
 }
 
 
@@ -549,11 +557,11 @@ def validate_critic_observations_payload(
         if not _is_non_empty_string(rationale):
             errors.append(
                 _error(f"{field_prefix}.rationale", "rationale must be a non-empty string."))
-        elif len(str(rationale).strip()) > MAX_RATIONALE_CHARS:
+        elif len(str(rationale).strip()) > 250:
             warnings.append(
                 _error(
                     f"{field_prefix}.rationale",
-                    f"rationale exceeds recommended {MAX_RATIONALE_CHARS} characters; continuing.",
+                    "rationale exceeds recommended 250 characters; continuing.",
                 )
             )
 
@@ -603,4 +611,331 @@ def validate_critic_observations_payload(
             "average_prompt_snippet_length": average_snippet_length,
         },
         forbidden_language_hits=forbidden_language_hits,
+    )
+
+
+def validate_critic_v3_payload(
+    payload: dict[str, Any],
+    *,
+    expected_batch_id: str,
+    expected_round_id: str,
+    expected_mode: str,
+    known_hypothesis_ids: set[str],
+    known_refs: set[str] | None = None,
+    known_tool_names: set[str] | None = None,
+    disabled_tools: set[str] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Validate a v3 Critic payload using schema + existence-only checks (no heuristics).
+
+    Returns (validation_report, sanitized_payload).
+    - Disabled tools in `tool_names` are stripped with a warning.
+    - `runtime` directives with no valid `cited_refs` are dropped with a warning.
+    """
+    raw = dict(payload) if isinstance(payload, dict) else {}
+    errors: list[dict[str, str]] = []
+    warnings: list[dict[str, str]] = []
+    forbidden_language_hits: list[dict[str, str]] = []
+    valid_refs = set(known_refs or set()) | set(known_hypothesis_ids or set())
+    valid_tools = set(known_tool_names or set())
+    disabled_set = set(disabled_tools or set())
+
+    for key, expected_value in (
+        ("batch_id", expected_batch_id),
+        ("round_id", expected_round_id),
+        ("mode", expected_mode),
+    ):
+        value = raw.get(key)
+        if not _is_non_empty_string(value):
+            errors.append(_error(key, f"{key} must be a non-empty string."))
+        elif str(value).strip() != expected_value:
+            errors.append(_error(key, f"{key} must match '{expected_value}'."))
+
+    if expected_mode == "final_audit":
+        overall = str(raw.get("overall_audit_verdict") or "").strip()
+        if overall not in VALID_OVERALL_AUDIT_VERDICTS:
+            errors.append(_error(
+                "overall_audit_verdict",
+                f"overall_audit_verdict must be one of {sorted(VALID_OVERALL_AUDIT_VERDICTS)}.",
+            ))
+        if not _is_non_empty_string(raw.get("overall_rationale")):
+            errors.append(_error("overall_rationale", "overall_rationale must be a non-empty string."))
+
+        ledger = raw.get("claim_verification_ledger")
+        sanitized_ledger: list[dict[str, Any]] = []
+        if not isinstance(ledger, list):
+            errors.append(_error("claim_verification_ledger", "claim_verification_ledger must be a list."))
+        else:
+            seen_claim_ids: set[str] = set()
+            for idx, item in enumerate(ledger):
+                prefix = f"claim_verification_ledger[{idx}]"
+                if not isinstance(item, dict):
+                    errors.append(_error(prefix, "Each claim entry must be an object."))
+                    continue
+                cid = str(item.get("claim_id") or "").strip()
+                if not cid:
+                    errors.append(_error(f"{prefix}.claim_id", "claim_id must be non-empty."))
+                elif cid in seen_claim_ids:
+                    errors.append(_error(f"{prefix}.claim_id", f"Duplicate claim_id '{cid}'."))
+                seen_claim_ids.add(cid)
+
+                hid = str(item.get("hypothesis_id") or "").strip()
+                if not hid:
+                    errors.append(_error(f"{prefix}.hypothesis_id", "hypothesis_id must be non-empty."))
+                elif known_hypothesis_ids and hid not in known_hypothesis_ids:
+                    errors.append(_error(f"{prefix}.hypothesis_id", f"Unknown hypothesis_id '{hid}'."))
+
+                if not _is_non_empty_string(item.get("finding_excerpt")):
+                    errors.append(_error(f"{prefix}.finding_excerpt", "finding_excerpt must be non-empty."))
+                cstatus = str(item.get("status") or "").strip()
+                if cstatus not in VALID_CLAIM_STATUSES:
+                    errors.append(_error(f"{prefix}.status", f"status must be one of {sorted(VALID_CLAIM_STATUSES)}."))
+                raction = str(item.get("report_action") or "").strip()
+                if raction not in VALID_REPORT_ACTIONS:
+                    errors.append(_error(f"{prefix}.report_action", f"report_action must be one of {sorted(VALID_REPORT_ACTIONS)}."))
+                cited = _string_list(item.get("cited_refs"))
+                if cited is None:
+                    errors.append(_error(f"{prefix}.cited_refs", "cited_refs must be a list of strings."))
+                    cited = []
+                else:
+                    for ref in cited:
+                        if valid_refs and ref not in valid_refs:
+                            warnings.append(_error(f"{prefix}.cited_refs", f"Unrecognized ref '{ref}' (kept as warning)."))
+                if not _is_non_empty_string(item.get("caveat_or_reason")):
+                    errors.append(_error(f"{prefix}.caveat_or_reason", "caveat_or_reason must be non-empty."))
+                sanitized_ledger.append({
+                    "claim_id": cid,
+                    "hypothesis_id": hid,
+                    "finding_excerpt": str(item.get("finding_excerpt") or "").strip(),
+                    "status": cstatus,
+                    "cited_refs": cited,
+                    "caveat_or_reason": str(item.get("caveat_or_reason") or "").strip(),
+                    "report_action": raction,
+                })
+
+        blind_spots = _string_list(raw.get("unaddressed_blind_spots", []))
+        if blind_spots is None:
+            errors.append(_error("unaddressed_blind_spots", "unaddressed_blind_spots must be a list of strings."))
+            blind_spots = []
+
+        sanitized = {
+            **raw,
+            "claim_verification_ledger": sanitized_ledger,
+            "unaddressed_blind_spots": blind_spots,
+        }
+        claim_counts = {
+            s: sum(1 for c in sanitized_ledger if c["status"] == s)
+            for s in sorted(VALID_CLAIM_STATUSES)
+        }
+        return (
+            _report(
+                ok=not errors,
+                errors=errors,
+                warnings=warnings,
+                stats={
+                    "mode": "final_audit",
+                    "claim_count": len(sanitized_ledger),
+                    "claim_counts": claim_counts,
+                    "blind_spot_count": len(blind_spots),
+                },
+                forbidden_language_hits=forbidden_language_hits,
+            ),
+            sanitized,
+        )
+
+    # inter_round validation
+    rubric = raw.get("rubric")
+    sanitized_rubric: dict[str, dict[str, str]] = {}
+    if not isinstance(rubric, dict):
+        errors.append(_error("rubric", "rubric must be an object."))
+    else:
+        for axis in VALID_RUBRIC_AXES:
+            entry = rubric.get(axis)
+            if not isinstance(entry, dict):
+                errors.append(_error(f"rubric.{axis}", f"Missing rubric axis '{axis}'."))
+                continue
+            verdict = str(entry.get("verdict") or "").strip()
+            if verdict not in VALID_RUBRIC_VERDICTS:
+                errors.append(_error(
+                    f"rubric.{axis}.verdict",
+                    f"verdict must be one of {sorted(VALID_RUBRIC_VERDICTS)}.",
+                ))
+            rationale = str(entry.get("rationale") or "").strip()
+            if not rationale:
+                errors.append(_error(f"rubric.{axis}.rationale", "rationale must be non-empty."))
+            sanitized_rubric[axis] = {"verdict": verdict, "rationale": rationale}
+
+    rverdict = str(raw.get("round_verdict") or "").strip()
+    if rverdict not in VALID_ROUND_VERDICTS:
+        errors.append(_error("round_verdict", f"round_verdict must be one of {sorted(VALID_ROUND_VERDICTS)}."))
+    if not _is_non_empty_string(raw.get("round_verdict_rationale")):
+        errors.append(_error("round_verdict_rationale", "round_verdict_rationale must be non-empty."))
+
+    directives = raw.get("directives")
+    sanitized_directives: list[dict[str, Any]] = []
+    dropped_ungrounded_runtime = 0
+    if not isinstance(directives, list):
+        errors.append(_error("directives", "directives must be a list."))
+    else:
+        if len(directives) > MAX_CRITIC_DIRECTIVES:
+            warnings.append(_error(
+                "directives",
+                f"directives exceeds recommended {MAX_CRITIC_DIRECTIVES} items; continuing.",
+            ))
+        seen_dir_ids: set[str] = set()
+        for idx, item in enumerate(directives):
+            prefix = f"directives[{idx}]"
+            if not isinstance(item, dict):
+                errors.append(_error(prefix, "Each directive must be an object."))
+                continue
+            did = str(item.get("directive_id") or "").strip()
+            if not did:
+                errors.append(_error(f"{prefix}.directive_id", "directive_id must be non-empty."))
+            elif did in seen_dir_ids:
+                errors.append(_error(f"{prefix}.directive_id", f"Duplicate directive_id '{did}'."))
+            seen_dir_ids.add(did)
+
+            target = str(item.get("target_module") or "").strip()
+            if target not in VALID_TARGET_MODULES:
+                errors.append(_error(f"{prefix}.target_module", f"target_module must be one of {sorted(VALID_TARGET_MODULES)}."))
+            action = str(item.get("action") or "").strip()
+            allowed_actions = VALID_ACTIONS_BY_MODULE.get(target, set())
+            if target in VALID_TARGET_MODULES and action not in allowed_actions:
+                errors.append(_error(
+                    f"{prefix}.action",
+                    f"action '{action}' invalid for target_module '{target}'; allowed: {sorted(allowed_actions)}.",
+                ))
+            priority = str(item.get("priority") or "").strip()
+            if priority not in VALID_PRIORITIES:
+                errors.append(_error(f"{prefix}.priority", f"priority must be one of {sorted(VALID_PRIORITIES)}."))
+            if target in CRITICAL_ONLY_TARGET_MODULES and priority != "high":
+                warnings.append(_error(
+                    f"{prefix}.priority",
+                    f"{target} only receives critical ('high') directives; '{did}' will be logged but not injected.",
+                ))
+
+            hids = _string_list(item.get("hypothesis_ids", []))
+            if hids is None:
+                errors.append(_error(f"{prefix}.hypothesis_ids", "hypothesis_ids must be a list of strings."))
+                hids = []
+            else:
+                for hid in hids:
+                    if known_hypothesis_ids and hid not in known_hypothesis_ids:
+                        errors.append(_error(f"{prefix}.hypothesis_ids", f"Unknown hypothesis_id '{hid}'."))
+
+            tnames = _string_list(item.get("tool_names", []))
+            if tnames is None:
+                errors.append(_error(f"{prefix}.tool_names", "tool_names must be a list of strings."))
+                tnames = []
+            else:
+                cleaned_tools: list[str] = []
+                for tname in tnames:
+                    if tname in disabled_set:
+                        warnings.append(_error(f"{prefix}.tool_names", f"Stripped disabled tool '{tname}'."))
+                        continue
+                    if valid_tools and tname not in valid_tools:
+                        warnings.append(_error(f"{prefix}.tool_names", f"Unknown tool_name '{tname}' (stripped)."))
+                        continue
+                    cleaned_tools.append(tname)
+                tnames = cleaned_tools
+
+            fnames = _string_list(item.get("feature_names", []))
+            if fnames is None:
+                errors.append(_error(f"{prefix}.feature_names", "feature_names must be a list of strings."))
+                fnames = []
+
+            cited = _string_list(item.get("cited_refs", []))
+            if cited is None:
+                errors.append(_error(f"{prefix}.cited_refs", "cited_refs must be a list of strings."))
+                cited = []
+            valid_cited: list[str] = []
+            for ref in cited:
+                if valid_refs and ref not in valid_refs:
+                    warnings.append(_error(f"{prefix}.cited_refs", f"Unrecognized ref '{ref}'."))
+                else:
+                    valid_cited.append(ref)
+
+            rationale = str(item.get("rationale") or "").strip()
+            if not rationale:
+                errors.append(_error(f"{prefix}.rationale", "rationale must be non-empty."))
+            elif len(rationale) > MAX_RATIONALE_CHARS:
+                warnings.append(_error(f"{prefix}.rationale", f"rationale exceeds {MAX_RATIONALE_CHARS} chars; continuing."))
+
+            instruction = str(item.get("instruction") or "").strip()
+            if not instruction:
+                errors.append(_error(f"{prefix}.instruction", "instruction must be non-empty."))
+            elif len(instruction) > MAX_INSTRUCTION_CHARS:
+                warnings.append(_error(f"{prefix}.instruction", f"instruction exceeds {MAX_INSTRUCTION_CHARS} chars; continuing."))
+
+            forbidden_language_hits.extend(_collect_forbidden_language(f"{prefix}.instruction", instruction))
+
+            # Ungrounded runtime directives are dropped rather than blindly executed.
+            if target == "runtime" and not valid_cited:
+                dropped_ungrounded_runtime += 1
+                warnings.append(_error(
+                    prefix,
+                    f"Dropped ungrounded runtime directive '{did}' (requires at least one valid cited_ref).",
+                ))
+                continue
+
+            sanitized_directives.append({
+                "directive_id": did,
+                "target_module": target,
+                "action": action,
+                "priority": priority,
+                "hypothesis_ids": hids,
+                "tool_names": tnames,
+                "feature_names": fnames,
+                "cited_refs": valid_cited if valid_refs else cited,
+                "rationale": rationale,
+                "instruction": instruction,
+            })
+
+    prior_assessments = raw.get("prior_directive_assessments", [])
+    sanitized_assessments: list[dict[str, str]] = []
+    if not isinstance(prior_assessments, list):
+        errors.append(_error("prior_directive_assessments", "prior_directive_assessments must be a list."))
+    else:
+        for idx, item in enumerate(prior_assessments):
+            prefix = f"prior_directive_assessments[{idx}]"
+            if not isinstance(item, dict):
+                errors.append(_error(prefix, "Each assessment must be an object."))
+                continue
+            did = str(item.get("directive_id") or "").strip()
+            outcome = str(item.get("outcome") or "").strip()
+            note = str(item.get("note") or "").strip()
+            if not did:
+                errors.append(_error(f"{prefix}.directive_id", "directive_id must be non-empty."))
+            if outcome not in VALID_PRIOR_OUTCOMES:
+                errors.append(_error(f"{prefix}.outcome", f"outcome must be one of {sorted(VALID_PRIOR_OUTCOMES)}."))
+            sanitized_assessments.append({"directive_id": did, "outcome": outcome, "note": note})
+
+    if forbidden_language_hits:
+        warnings.extend(
+            _error(hit["field"], f"Semantic language flag detected ({hit['code']}).")
+            for hit in forbidden_language_hits
+        )
+
+    sanitized = {
+        **raw,
+        "rubric": sanitized_rubric,
+        "directives": sanitized_directives,
+        "prior_directive_assessments": sanitized_assessments,
+    }
+    return (
+        _report(
+            ok=not errors,
+            errors=errors,
+            warnings=warnings,
+            stats={
+                "mode": "inter_round",
+                "round_verdict": rverdict,
+                "directive_count": len(sanitized_directives),
+                "observation_count": len(sanitized_directives),
+                "observations_committed": not errors,
+                "dropped_ungrounded_runtime": dropped_ungrounded_runtime,
+                "prior_assessment_count": len(sanitized_assessments),
+            },
+            forbidden_language_hits=forbidden_language_hits,
+        ),
+        sanitized,
     )

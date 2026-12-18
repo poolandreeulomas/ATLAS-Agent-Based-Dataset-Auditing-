@@ -107,6 +107,20 @@ def build_state_manager_prompt(
         "AGGREGATION_HANDOFF:",
         _json_block(state_manager_context.get("aggregation_handoff", {})),
         "",
+    ]
+    closure_notes = [
+        str(n).strip()
+        for n in (state_manager_context.get("closure_and_calibration_notes") or [])
+        if str(n or "").strip()
+    ]
+    if closure_notes:
+        sections.extend([
+            "CLOSURE_AND_CALIBRATION_REVIEW_NOTES:",
+            "Review these points when updating status, open_gaps, and contradictions. Do NOT mention external reviewers in output content fields; ground any status transition strictly in empirical evidence and observability limits.",
+            *[f"- {note}" for note in closure_notes],
+            "",
+        ])
+    sections.extend([
         "OPEN_GAP_PERSISTENCE_RULES:",
         "open_gaps are persistent state, not transient handoff data.",
         "Start from CURRENT_TARGET_STATE.open_gaps.",
@@ -174,7 +188,7 @@ def build_state_manager_prompt(
         "If any open_gaps remain unresolved, keep them explicit; if one is resolved, state that resolution in applied_updates.",
         f"Use only these status values: {sorted(VALID_HYPOTHESIS_STATUSES)}.",
         "Do not mention planning, worker execution, routing, critic supervision, or canonical-state commit mechanics in the content fields.",
-    ]
+    ])
 
     if repair_note:
         sections.extend([

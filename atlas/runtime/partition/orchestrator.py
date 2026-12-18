@@ -238,6 +238,7 @@ def run_phase3a_batch(
     max_concurrent_hypotheses: int | None = None,
     execution_mode: str = "full_batch",
     enable_critic: bool = False,
+    allow_critic_early_stop: bool = False,
     log_dir: str | Path | None = None,
     caller_mode: str = "phase3a_runtime",
     llm_callables: ComponentCallableMap | None = None,
@@ -498,6 +499,39 @@ def run_phase3a_batch(
         current_state = dict(initial_state)
         previous_round_manifest = None
         prior_round_manifests: list[Any] = []
+        critic_stop_recommendations: list[dict[str, Any]] = []
+        critic_model_name = str(
+            normalized_component_model_names.get("critic") or model_name
+        )
+        ov_summary_min = dict(semantic_inputs.get("overview_summary_min") or {})
+        part_cls_meta = dict(ov_summary_min.get("partition_class_summary") or {}) if isinstance(ov_summary_min.get("partition_class_summary"), dict) else {}
+        valid_num_feats = [
+            str(c) for c in (shared_runtime_dataset or {}).get("valid_numeric_features", []) or []
+            if str(c).strip()
+        ]
+        class_support_meta = dict(
+            part_cls_meta.get("class_distribution")
+            or part_cls_meta.get("class_counts")
+            or {}
+        )
+        n_rows_meta = (
+            part_cls_meta.get("n_rows")
+            or part_cls_meta.get("total_rows")
+            or (
+                sum(int(v) for v in class_support_meta.values() if isinstance(v, (int, float)))
+                if class_support_meta
+                else None
+            )
+        )
+        dataset_metadata_for_critic: dict[str, Any] = {
+            "partition_class_summary": part_cls_meta,
+            "is_single_class": bool(part_cls_meta.get("is_single_class", False)),
+            "n_rows": n_rows_meta,
+            "class_support": class_support_meta,
+            "total_columns": len(valid_num_feats) if valid_num_feats else None,
+            "overview_columns": len(ov_summary_min.get("features") or []) if isinstance(ov_summary_min.get("features"), list) else None,
+            "valid_numeric_features": valid_num_feats,
+        }
         terminal_reason = (
             "max_rounds_reached"
             if normalized_execution_mode == "full_batch"
@@ -543,6 +577,14 @@ def run_phase3a_batch(
                 round_kwargs["shared_runtime_dataset"] = shared_runtime_dataset
             if _accepts_kwarg(execute_round, "batch_evidence_store"):
                 round_kwargs["batch_evidence_store"] = batch_evidence_store
+            if _accepts_kwarg(execute_round, "max_rounds"):
+                round_kwargs["max_rounds"] = effective_max_rounds
+            if _accepts_kwarg(execute_round, "critic_model_name"):
+                round_kwargs["critic_model_name"] = critic_model_name
+            if _accepts_kwarg(execute_round, "dataset_metadata"):
+                round_kwargs["dataset_metadata"] = dataset_metadata_for_critic
+            if _accepts_kwarg(execute_round, "allow_critic_early_stop"):
+                round_kwargs["allow_critic_early_stop"] = bool(allow_critic_early_stop)
             round_result = execute_round(**round_kwargs)
             round_manifest = round_result["round_manifest"]
             snapshot_path = artifact_paths["round_manifests_dir"] / \
@@ -573,6 +615,9 @@ def run_phase3a_batch(
             critic_bundle = dict(round_result.get("critic_bundle", {}) or {})
             if critic_bundle:
                 all_critic_bundles.append(critic_bundle)
+            stop_rec = round_result.get("critic_stop_recommendation")
+            if isinstance(stop_rec, dict):
+                critic_stop_recommendations.append(stop_rec)
 
             if round_result.get("state_manager_bundles"):
                 current_state = dict(round_result.get(
@@ -675,9 +720,47 @@ def run_phase3a_batch(
         )
         finalization_summary = ledger.finalization.to_dict()
 
+        final_audit_critic_run_path = ""
+        final_audit_payload: dict[str, Any] | None = None
+        final_audit_claim_counts: dict[str, int] = {}
+        if critic_enabled and all_state_manager_bundles and normalized_execution_mode == "full_batch":
+            last_critic = all_critic_bundles[-1] if all_critic_bundles else {}
+            last_critic_payload = dict(last_critic.get("critic_observations_payload") or {})
+            if last_critic_payload.get("mode") == "final_audit":
+                final_audit_payload = last_critic_payload
+                final_audit_critic_run_path = _artifact_path(last_critic)
+                final_audit_claim_counts = dict(
+                    dict(last_critic.get("runtime_metrics") or {}).get("claim_counts") or {}
+                )
+            elif terminal_reason in {"all_hypotheses_closed", "critic_converged", "critic_plateau", "critic_stop_early"}:
+                try:
+                    from atlas.components.critic.runner import run_critic as _run_final_critic
+                    final_sm = all_state_manager_bundles[-1]
+                    fa_bundle = _run_final_critic(
+                        final_sm,
+                        llm_callable=_llm_callable_for(llm_callables, "critic"),
+                        model_name=critic_model_name,
+                        temperature=temperature,
+                        caller_mode=caller_mode,
+                        is_final_round=True,
+                        critic_mode="final_audit",
+                        batch_evidence_store=batch_evidence_store,
+                        dataset_metadata=dataset_metadata_for_critic,
+                    )
+                    if dict(fa_bundle.get("component_run") or {}).get("validation_ok"):
+                        all_critic_bundles.append(fa_bundle)
+                        final_audit_payload = dict(fa_bundle.get("critic_observations_payload") or {})
+                        final_audit_critic_run_path = _artifact_path(fa_bundle)
+                        final_audit_claim_counts = dict(
+                            dict(fa_bundle.get("runtime_metrics") or {}).get("claim_counts") or {}
+                        )
+                except Exception as exc:  # noqa: BLE001
+                    warnings.append(f"Final-audit critic skipped after error: {exc}")
+
         runtime_metrics = {
             "batch_id": normalized_batch_id,
             "model_name": model_name,
+            "critic_model_name": critic_model_name,
             "duration_ms": round((perf_counter() - start_time) * 1000.0, 3),
             "round_count": len(ledger.round_manifests),
             "analysis_refresh_count": len(
@@ -686,6 +769,10 @@ def run_phase3a_batch(
             "execution_mode": normalized_execution_mode,
             "final_state_version": final_state_version,
             "critic_run_count": len(all_critic_bundles),
+            "allow_critic_early_stop": bool(allow_critic_early_stop),
+            "critic_stop_recommendations": critic_stop_recommendations,
+            "final_audit_critic_run_path": final_audit_critic_run_path,
+            "final_audit_claim_counts": final_audit_claim_counts,
             "final_report_committed": False,
             "status": ledger.status,
             "terminal_reason": terminal_reason,
@@ -787,15 +874,18 @@ def run_phase3a_batch(
                 if caller_mode == "test" and report_llm_callable is None:
                     report_llm_callable = lambda prompt: "# Final Audit Report\n\nAutomated test report."
 
-                final_batch_report_bundle = run_final_batch_report(
-                    final_state=final_canonical_state,
-                    partition_name=partition_name,
-                    llm_callable=report_llm_callable,
-                    model_name=report_model,
-                    temperature=temperature,
-                    log_dir=log_dir,
-                    dataset_config=dataset_cfg,
-                )
+                report_kwargs: dict[str, Any] = {
+                    "final_state": final_canonical_state,
+                    "partition_name": partition_name,
+                    "llm_callable": report_llm_callable,
+                    "model_name": report_model,
+                    "temperature": temperature,
+                    "log_dir": log_dir,
+                    "dataset_config": dataset_cfg,
+                }
+                if final_audit_payload is not None and _accepts_kwarg(run_final_batch_report, "critic_final_audit"):
+                    report_kwargs["critic_final_audit"] = final_audit_payload
+                final_batch_report_bundle = run_final_batch_report(**report_kwargs)
                 report_path = (
                     final_batch_report_bundle.get("artifact_paths", {}).get(
                         "report_path"

@@ -1,0 +1,64 @@
+{
+  "_comment": "Pre-registered, dataset-agnostic thresholds for Baseline E3b (Fixed Deterministic Tool Pipeline, Rubric Baseline C). Freeze before running main evaluation; version any changes.",
+  "schema_version": "1.0",
+  "raw_hygiene": {
+    "nan_count_min": 1,
+    "nan_ratio_high": 0.01,
+    "inf_count_min": 1,
+    "empty_row_count_min": 1,
+    "class_imbalance_ratio_min": 10.0,
+    "class_imbalance_ratio_high": 100.0,
+    "minority_class_count_max": 500,
+    "minority_class_min_total_rows": 5000
+  },
+  "duplication_analysis": {
+    "duplicate_ratio_min": 0.05,
+    "duplicate_ratio_high": 0.20,
+    "label_conflict_ratio_min": 0.001,
+    "label_conflict_rows_min": 5
+  },
+  "row_order_leakage_analysis": {
+    "runs_z_score_max": -10.0,
+    "row_position_cv_balanced_accuracy_min": 0.75,
+    "row_position_cv_balanced_accuracy_high": 0.90
+  },
+  "cardinality_analysis": {
+    "constant_unique_max": 1,
+    "low_cardinality_unique_max": 10,
+    "low_cardinality_ratio_max": 0.001
+  },
+  "distribution_analysis": {
+    "dominant_ratio_min": 0.95,
+    "js_divergence_min": 0.50,
+    "js_divergence_high": 0.80
+  },
+  "shortcut_analysis": {
+    "cv_balanced_accuracy_min": 0.85,
+    "cv_balanced_accuracy_high": 0.92,
+    "dedup_drop_min": 0.05
+  },
+  "correlation": {
+    "abs_correlation_min": 0.70,
+    "abs_correlation_high": 0.85
+  },
+  "wasserstein": {
+    "normalized_distance_min": 1.0,
+    "normalized_distance_high": 1.5
+  },
+  "feature_relation": {
+    "row_equal_ratio_min": 0.99,
+    "abs_pair_correlation_min": 0.95
+  },
+  "dependency_concentration_analysis": {
+    "strong_partner_count_min": 5,
+    "top3_share_min": 0.50,
+    "min_mean_abs_correlation": 0.15
+  },
+  "conditional_feature_analysis": {
+    "delta_balanced_accuracy_min": 0.05
+  },
+  "neighborhood_consistency_analysis": {
+    "inconsistency_rate_min": 0.30,
+    "duplicate_conflict_rate_min": 0.01
+  }
+}

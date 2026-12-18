@@ -173,7 +173,7 @@ def test_load_critic_run_context_reads_saved_bundle(tmp_path: Path):
 
     assert isinstance(loaded, CriticRunContext)
     assert loaded.component_run["round_id"] == "round-001"
-    assert loaded.component_run["prompt_version"] == "phase3a.critic.prompt.v2"
+    assert loaded.component_run["prompt_version"] == "phase3a.critic.prompt.v3"
     assert loaded.critic_observations_payload["batch_id"] == "batch-001"
     assert loaded.critic_observations_payload["critic_observations"][0]["target_module"] == "planner"
 

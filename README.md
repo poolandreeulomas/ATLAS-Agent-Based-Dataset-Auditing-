@@ -143,6 +143,25 @@ python evaluation/scripts/extract_findings.py
 
 ---
 
+<<<<<<< HEAD
+=======
+## Documentation & Reference
+
+- **[Configuration, Manual Install, Env Vars & Repository Map](docs/configuration.md)** — `ATLAS_*` overrides, repository layout, manual `pip` setup, and `pytest` commands.
+- **[System Architecture Audit](docs/atlas_system_audit.md)** — detailed empirical component audit, state transitions, and provenance findings.
+- **[Evaluation Pipeline](evaluation/README.md)** — corpus inventory and metric definitions.
+- **[License](LICENSE)** — Creative Commons Attribution-NonCommercial-NoDerivatives 4.0 International (`CC BY-NC-ND 4.0`).
+
+Reference guides under `docs/`:
+- [Getting Started Tutorial & Custom Datasets](docs/getting-started-tutorial.md)
+- [Architecture & Resilience Contracts](docs/architecture.md)
+- [Deterministic Tools Reference (13 Tools)](docs/tools-reference.md)
+- [UI, Debugging & Run Observability](docs/ui-and-observability.md)
+- [Paper Artifact & Reproducibility Guide](docs/reproducibility-and-artifact-guide.md)
+
+---
+
+>>>>>>> 88d66e3 (documentation upgrade)
 ## Citation
 
 If you use ATLAS in academic work, please cite:

@@ -1,0 +1,8 @@
+"""CLI/TUI entrypoint for ``python -m atlas``."""
+
+from __future__ import annotations
+
+from atlas.ui.cli import main
+
+if __name__ == "__main__":
+    main()

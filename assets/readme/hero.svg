@@ -1,0 +1,137 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1200" height="380" viewBox="0 0 1200 380"
+     role="img" aria-labelledby="hero-title hero-desc">
+  <title id="hero-title">ATLAS — Agent-Based Auditing for Tabular NIDS Datasets</title>
+  <desc id="hero-desc">ATLAS pairs LLM investigation planning with 13 deterministic Python statistical tools to uncover shortcut learning, redundancy, and leakage in NIDS CSV benchmarks.</desc>
+
+  <defs>
+    <linearGradient id="bg-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0E111A"/>
+      <stop offset="55%" stop-color="#151822"/>
+      <stop offset="100%" stop-color="#221912"/>
+    </linearGradient>
+    <linearGradient id="amber-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#EA580C"/>
+      <stop offset="50%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#FDE047"/>
+    </linearGradient>
+    <linearGradient id="peak-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FEF08A"/>
+      <stop offset="55%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#9A3412"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Canvas -->
+  <rect width="1200" height="380" rx="22" fill="url(#bg-grad)" stroke="#3A3630" stroke-width="2"/>
+  <rect x="0" y="0" width="1200" height="6" rx="3" fill="url(#amber-grad)"/>
+
+  <!-- Left: Brand & Value Proposition -->
+  <g id="title-block" transform="translate(56 46)">
+    <!-- Twin-peak ATLAS emblem -->
+    <g id="emblem" transform="translate(0 2)">
+      <polygon points="24,4 44,42 4,42" fill="url(#peak-grad)"/>
+      <polygon points="44,18 58,42 30,42" fill="#FBBF24" opacity="0.9"/>
+      <rect x="2" y="45" width="58" height="4" rx="2" fill="#9A3412"/>
+    </g>
+
+    <text x="78" y="22"
+          font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+          font-size="18" font-weight="700" letter-spacing="2" fill="#FBBF24">
+      NIDS DATASET AUDITING · RESEARCH PROTOTYPE
+    </text>
+    <text x="78" y="64"
+          font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+          font-size="52" font-weight="800" letter-spacing="4" fill="#FFFFFF">
+      ATLAS
+    </text>
+
+    <text x="0" y="122"
+          font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+          font-size="24" font-weight="600" fill="#F4F4F5">
+      Catch shortcut learning, leakage &amp; redundancy
+    </text>
+    <text x="0" y="154"
+          font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+          font-size="24" font-weight="600" fill="#F4F4F5">
+      before trusting your NIDS benchmark.
+    </text>
+
+    <text x="0" y="198"
+          font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+          font-size="19" fill="#B8B8C2">
+      LLM agents form hypotheses · 13 Python tools compute every number.
+    </text>
+
+    <!-- Metadata Pills -->
+    <g transform="translate(0 236)">
+      <rect x="0" y="0" width="144" height="36" rx="8" fill="#242320" stroke="#575046" stroke-width="1.5"/>
+      <text x="72" y="24" text-anchor="middle"
+            font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+            font-size="17" font-weight="600" fill="#FDE047">Python 3.10+</text>
+
+      <rect x="158" y="0" width="212" height="36" rx="8" fill="#242320" stroke="#575046" stroke-width="1.5"/>
+      <text x="264" y="24" text-anchor="middle"
+            font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+            font-size="17" font-weight="600" fill="#7DD3FC">13 Analytical Tools</text>
+
+      <rect x="384" y="0" width="184" height="36" rx="8" fill="#242320" stroke="#575046" stroke-width="1.5"/>
+      <text x="476" y="24" text-anchor="middle"
+            font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+            font-size="17" font-weight="600" fill="#4ADE80">Full Provenance</text>
+    </g>
+  </g>
+
+  <!-- Right: Real Traceable Audit Output Card -->
+  <g id="project-proof" transform="translate(684 44)">
+    <rect width="460" height="292" rx="14" fill="#181A24" stroke="#4F463B" stroke-width="2"/>
+    <rect width="460" height="42" rx="14" fill="#23201B"/>
+    <rect y="28" width="460" height="14" fill="#23201B"/>
+    <circle cx="24" cy="21" r="6" fill="#4ADE80"/>
+    <text x="42" y="27"
+          font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+          font-size="17" font-weight="700" fill="#FAFAF9">
+      AUDIT FINDING · CICIDS2017 (DDoS)
+    </text>
+
+    <!-- Finding 1 -->
+    <g transform="translate(22 64)">
+      <rect width="416" height="92" rx="10" fill="#11131B" stroke="#8C3D10" stroke-width="1.5"/>
+      <text x="16" y="28"
+            font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+            font-size="19" font-weight="700" fill="#FBBF24">
+        Collinear Redundancy Cluster
+      </text>
+      <text x="16" y="54"
+            font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+            font-size="17" fill="#E4E4E7">
+        Impact 75/100  ·  Confidence 85/100
+      </text>
+      <text x="16" y="78"
+            font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+            font-size="16" fill="#9CA3AF">
+        Fwd Header Len ↔ Subflow Fwd Bytes
+      </text>
+    </g>
+
+    <!-- Finding 2 -->
+    <g transform="translate(22 170)">
+      <rect width="416" height="98" rx="10" fill="#11131B" stroke="#2D4A5E" stroke-width="1.5"/>
+      <text x="16" y="28"
+            font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+            font-size="19" font-weight="700" fill="#7DD3FC">
+        Class-Conditioned Port &amp; Flag Shift
+      </text>
+      <text x="16" y="54"
+            font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+            font-size="17" fill="#E4E4E7">
+        Destination Port · Bwd PSH/URG Flags
+      </text>
+      <text x="16" y="78"
+            font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+            font-size="16" fill="#4ADE80">
+        ✓ Verified via tool_events + prompts
+      </text>
+    </g>
+  </g>
+</svg>

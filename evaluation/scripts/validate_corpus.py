@@ -20,8 +20,12 @@ from typing import Any, Dict, List
 # --- Configuration -----------------------------------------------------------
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-PHASE3_LOGS = (REPO_ROOT / "Phase3" / "logs") if (REPO_ROOT / "Phase3").exists() else (REPO_ROOT / "nids-smell-audit" / "Phase3" / "logs")
-RUNTIME_RUNS = PHASE3_LOGS / "phase3a_runtime_runs"
+if (REPO_ROOT / "runs" / "partition_audits").exists():
+    RUNTIME_RUNS = REPO_ROOT / "runs" / "partition_audits"
+    PHASE3_LOGS = REPO_ROOT / "runs" / "components"
+else:
+    PHASE3_LOGS = (REPO_ROOT / "Phase3" / "logs") if (REPO_ROOT / "Phase3").exists() else (REPO_ROOT / "nids-smell-audit" / "Phase3" / "logs")
+    RUNTIME_RUNS = PHASE3_LOGS / "phase3a_runtime_runs"
 OUTPUT_DIR = Path(__file__).resolve().parent.parent / "outputs"
 
 APPROVED_RUNS: Dict[str, Dict[str, str]] = {

@@ -1,9 +1,0 @@
-{
-  "batch_id": "phase3a_batch_0406122053_friday-workinghours-afternoon-ddos.pcap_iscx_2ba5ac",
-  "round_id": "round-001",
-  "selected_hypothesis_ids": [
-    "hyp_3_strong_feature_dependencies_and_redundancy",
-    "hyp_7_distributional_divergence_in_destination_port_feature",
-    "hyp_9_tension_between_low_diversity_and_class_conditioned_variation"
-  ]
-}

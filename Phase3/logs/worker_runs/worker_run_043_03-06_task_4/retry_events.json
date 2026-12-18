@@ -1,8 +1,0 @@
-[
-  {
-    "step_index": 5,
-    "attempt_index": 1,
-    "reason": "related_feature_name 'Protocol' is outside the selected local context.",
-    "retry_kind": "action_repair"
-  }
-]

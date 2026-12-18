@@ -1,8 +1,0 @@
-[
-  {
-    "step_index": 8,
-    "attempt_index": 0,
-    "failure_kind": "worker_result_validation_error",
-    "message": "execution_trace_summary must be a list of objects with step, action, and outcome."
-  }
-]

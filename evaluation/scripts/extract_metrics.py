@@ -28,8 +28,12 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 # --- Configuration -----------------------------------------------------------
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-PHASE3_LOGS = (REPO_ROOT / "Phase3" / "logs") if (REPO_ROOT / "Phase3").exists() else (REPO_ROOT / "nids-smell-audit" / "Phase3" / "logs")
-RUNTIME_RUNS = PHASE3_LOGS / "phase3a_runtime_runs"
+if (REPO_ROOT / "runs" / "partition_audits").exists():
+    RUNTIME_RUNS = REPO_ROOT / "runs" / "partition_audits"
+    PHASE3_LOGS = REPO_ROOT / "runs" / "components"
+else:
+    PHASE3_LOGS = (REPO_ROOT / "Phase3" / "logs") if (REPO_ROOT / "Phase3").exists() else (REPO_ROOT / "nids-smell-audit" / "Phase3" / "logs")
+    RUNTIME_RUNS = PHASE3_LOGS / "phase3a_runtime_runs"
 OUTPUT_DIR = Path(__file__).resolve().parent.parent / "outputs"
 BATCH_REPORTS_DIR = REPO_ROOT / "docs" / "batch_reports"
 FINAL_DATASET_REPORT = REPO_ROOT / "final_dataset" / "final_dataset_report.json"

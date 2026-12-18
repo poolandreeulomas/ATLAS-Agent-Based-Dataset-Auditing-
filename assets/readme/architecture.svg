@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1200" height="350" viewBox="0 0 1200 350"
+     role="img" aria-labelledby="arch-title arch-desc">
+  <title id="arch-title">ATLAS Three-Layer Investigation Architecture</title>
+  <desc id="arch-desc">Iterative loop from Cognitive Layer (semantic extraction, hypotheses, ranking, planner) to Execution Layer (router, ReAct workers, 13 deterministic CSV tools) to Synthesis and Critic (aggregation, canonical state, convergence critic, and Markdown plus JSON report).</desc>
+
+  <defs>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#FBBF24"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#4ADE80"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="350" rx="18" fill="#12141E" stroke="#3A3630" stroke-width="2"/>
+
+  <!-- Stage 1: Cognitive Layer -->
+  <g transform="translate(42 42)">
+    <rect width="330" height="214" rx="14" fill="#1C1F2B" stroke="#FBBF24" stroke-width="2"/>
+    <rect width="330" height="44" rx="14" fill="#2B2112"/>
+    <rect y="30" width="330" height="14" fill="#2B2112"/>
+    <text x="20" y="30"
+          font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+          font-size="20" font-weight="700" fill="#FDE047">
+      1. Cognitive Layer
+    </text>
+    <text x="20" y="76" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" fill="#F4F4F5">• Semantic Extraction</text>
+    <text x="20" y="110" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" fill="#F4F4F5">• Hypothesis Generation</text>
+    <text x="20" y="144" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" fill="#F4F4F5">• Value-of-Info Ranking</text>
+    <text x="20" y="178" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" fill="#F4F4F5">• Strategic Planner</text>
+  </g>
+
+  <!-- Arrow 1 -> 2 -->
+  <path d="M 374 148 L 424 148" stroke="#FBBF24" stroke-width="3" fill="none" marker-end="url(#arrow-amber)"/>
+
+  <!-- Stage 2: Execution Layer -->
+  <g transform="translate(432 42)">
+    <rect width="336" height="214" rx="14" fill="#1C1F2B" stroke="#38BDF8" stroke-width="2"/>
+    <rect width="336" height="44" rx="14" fill="#0E2436"/>
+    <rect y="30" width="336" height="14" fill="#0E2436"/>
+    <text x="20" y="30"
+          font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+          font-size="20" font-weight="700" fill="#7DD3FC">
+      2. Execution &amp; Tools
+    </text>
+    <text x="20" y="76" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" fill="#F4F4F5">• Bounded Task Router</text>
+    <text x="20" y="110" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" fill="#F4F4F5">• ReAct Worker Agents</text>
+    <text x="20" y="144" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" fill="#7DD3FC" font-weight="600">• 13 Python CSV Tools</text>
+    <text x="20" y="178" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="17" fill="#B8B8C2">  data/*.csv → measured facts</text>
+  </g>
+
+  <!-- Arrow 2 -> 3 -->
+  <path d="M 770 148 L 820 148" stroke="#FBBF24" stroke-width="3" fill="none" marker-end="url(#arrow-amber)"/>
+
+  <!-- Stage 3: Synthesis & Critic -->
+  <g transform="translate(828 42)">
+    <rect width="330" height="214" rx="14" fill="#1C1F2B" stroke="#4ADE80" stroke-width="2"/>
+    <rect width="330" height="44" rx="14" fill="#0F291A"/>
+    <rect y="30" width="330" height="14" fill="#0F291A"/>
+    <text x="20" y="30"
+          font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+          font-size="20" font-weight="700" fill="#4ADE80">
+      3. Synthesis &amp; Critic
+    </text>
+    <text x="20" y="76" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" fill="#F4F4F5">• Contradiction-Safe Agg</text>
+    <text x="20" y="110" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" fill="#F4F4F5">• Canonical Batch State</text>
+    <text x="20" y="144" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" fill="#F4F4F5">• Convergence Critic</text>
+    <text x="20" y="178" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" fill="#4ADE80" font-weight="600">• Traceable Report + JSON</text>
+  </g>
+
+  <!-- Feedback Loop Bottom Bar -->
+  <path d="M 993 258 L 993 296 L 207 296 L 207 264"
+        stroke="#FBBF24" stroke-width="2.5" stroke-dasharray="7 5" fill="none" marker-end="url(#arrow-amber)"/>
+  <rect x="392" y="276" width="416" height="38" rx="10" fill="#1E1B16" stroke="#575046" stroke-width="1.5"/>
+  <text x="600" y="301" text-anchor="middle"
+        font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+        font-size="18" font-weight="600" fill="#FDE047">
+    Next round if evidence gaps remain (up to max_rounds)
+  </text>
+</svg>

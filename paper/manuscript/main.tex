@@ -1,0 +1,70 @@
+t% !TeX program = pdflatex
+% !BIB program = bibtex
+% !TeX root = main.tex
+%% ACM SIGMETRICS 2027 / POMACS Manuscript Layout for ATLAS
+%% Template: acmsmall, screen, review, anonymous (double-blind submission)
+%% Max length: 20 technical pages (including figures and tables; excluding references and appendix).
+
+\documentclass[acmsmall,screen,anonymous,review]{acmart}
+
+%% TAPS-approved supplementary packages (not preloaded by acmart)
+\usepackage[ruled,vlined,linesnumbered]{algorithm2e}
+\usepackage{appendix}
+\usepackage{enumitem}
+\usepackage{multirow}
+\usepackage{siunitx}
+\usepackage{subcaption}
+\usepackage[capitalise,noabbrev]{cleveref}
+
+\setcopyright{none}
+\acmJournal{POMACS}
+\acmYear{2027}
+\acmVolume{0}
+\acmNumber{0}
+\acmArticle{0}
+\acmMonth{6}
+
+\begin{document}
+
+\title{Paper Title}
+
+\author{Anonymous Author(s)}
+\affiliation{%
+  \institution{Anonymous Institution}
+  \country{Anonymous Country}
+}
+\renewcommand{\shortauthors}{Anonymous et al.}
+
+\begin{abstract}
+\end{abstract}
+
+\maketitle
+
+%% =====================================================================
+%% MAIN TECHNICAL BODY (Target: <= 20 pages total before References)
+%% =====================================================================
+\input{sections/01_introduction}        % ~1.5 pages
+\input{sections/02_background}          % ~2.0 pages
+\input{sections/03_methodology}         % ~2.0 pages
+\input{sections/04_design}              % ~2.5 pages
+\input{sections/05_experimental_setup}  % ~2.0 pages
+\input{sections/06_results}             % ~5.5 pages
+\input{sections/07_discussion}          % ~1.5 pages
+\input{sections/08_threats}             % ~1.0 page
+\input{sections/09_reproducibility}     % ~0.5 pages
+\input{sections/10_conclusion}          % ~0.5 pages
+
+%% =====================================================================
+%% REFERENCES (Uncomment when \cite{...} commands are added)
+%% =====================================================================
+% \bibliographystyle{ACM-Reference-Format}
+% \bibliography{references}
+
+%% =====================================================================
+%% APPENDIX (Outside the 20-page technical limit)
+%% =====================================================================
+\clearpage
+\appendix
+\input{sections/appendix}
+
+\end{document}

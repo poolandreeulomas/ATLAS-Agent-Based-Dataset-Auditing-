@@ -1,9 +1,53 @@
-# Bytecode cache
+# Python bytecode & packaging
 __pycache__/
 *.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
 
-# Archives and testing scratch
-Phase3/data.zip
+# Virtual environments & secrets
+.venv/
+venv/
+.env
+.env.*
+!.env.example
+
+# Raw dataset files (keep directory structure & .gitkeep)
+data/**/*.csv
+data/**/*.tsv
+data/**/*.tab
+data/**/*.parquet
+data/**/*.zip
+data/**/*.tar*
+data/**/*.pcap
+data/*.csv
+data/*.tsv
+data/*.tab
+data/*.parquet
+data/*.zip
+data/*.tar*
+data/*.pcap
+
+# Persisted audit runs & legacy logs
+runs/
+logs/
+Phase3/logs/
+
+# Generated evaluation & LaTeX scratch artifacts
 *.zip
-prueba
 analysis_summary.json
+final_dataset/
+paper/**/*.aux
+paper/**/*.log
+paper/**/*.fls
+paper/**/*.fdb_latexmk
+paper/**/*.synctex.gz
+paper/**/*.out
+paper/**/*.bbl
+paper/**/*.blg
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/

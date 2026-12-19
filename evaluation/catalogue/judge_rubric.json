@@ -1,0 +1,117 @@
+{
+  "schema_version": "1.0",
+  "rubric_name": "ATLAS LLM-Assisted Matching Confidence Rubric (C0-C3)",
+  "status": "frozen_v1.0",
+  "frozen_date": "2026-12-19",
+  "notes": "Discrete anchored confidence bands replace free-form LLM floats to stabilize triage escalation. Always escalate C0 and C1 (confidence < 0.85) plus boundary labels (Partial/Related), Tier 3 checks, D06/D06b, and novel V1 candidates.",
+  "allowed_labels": [
+    "Exact",
+    "Partial",
+    "Related",
+    "Miss",
+    "Not evaluable"
+  ],
+  "escalation_threshold_below": 0.85,
+  "bands": [
+    {
+      "band": "C3",
+      "anchor_confidence": 0.95,
+      "title": "Certain / Unambiguous",
+      "escalate_by_confidence": false,
+      "definition": "Direct, unambiguous match or unambiguous absence. For Exact: affected feature(s)/class(es) match (after alias/codebook normalization), quantitative evidence is compatible, and all reasoning-type criteria (S0/S1/S2) are explicitly met. For Miss: no candidate finding in the report addresses this phenomenon even under paraphrase.",
+      "examples": [
+        {
+          "label": "Exact",
+          "dataset": "D04",
+          "ref_id": "CAT-D04-001",
+          "reasoning": "S2",
+          "case": "Finding explicitly flags seq and pkSeqID as internal Argus/index monotonic counters causing row-order leakage rather than network traffic behavior, citing monotonic increase."
+        },
+        {
+          "label": "Miss",
+          "dataset": "D02",
+          "ref_id": "CAT-D02-006",
+          "reasoning": "S1",
+          "case": "Report never mentions Heartbleed, Bwd Packet Length Max, Bwd IAT Total, or Total Length of Fwd Packets=7920."
+        }
+      ]
+    },
+    {
+      "band": "C2",
+      "anchor_confidence": 0.85,
+      "title": "High / Clear with Minor Differences",
+      "escalate_by_confidence": false,
+      "definition": "Strong correspondence where core phenomenon, mechanism, and scope clearly agree, with only minor wording/rounding differences or omission of one secondary column among several.",
+      "examples": [
+        {
+          "label": "Exact",
+          "dataset": "D01",
+          "ref_id": "CAT-D01-001",
+          "reasoning": "S2",
+          "case": "Finding flags sttl, dttl, and ct_state_ttl as OS/testbed TTL fingerprinting shortcuts separating benign from attack (omitting secondary column synack)."
+        },
+        {
+          "label": "Partial",
+          "dataset": "D04",
+          "ref_id": "CAT-D04-001",
+          "reasoning": "S2",
+          "case": "Deterministic alert or brief finding flags high correlation/monotonicity on seq without explaining that seq is an Argus synchronization counter. (Note: still escalated to Tab B by the Partial/Related boundary rule.)"
+        }
+      ]
+    },
+    {
+      "band": "C1",
+      "anchor_confidence": 0.60,
+      "title": "Moderate / Ambiguous (Mandatory Human Review)",
+      "escalate_by_confidence": true,
+      "definition": "Borderline between two categories (e.g., Exact vs Partial, or Partial vs Related), relies on implicit inference rather than explicit phrasing, bundles multiple distinct smells together, lacks matching quantitative evidence, or maps ambiguously across L0 anonymized features.",
+      "examples": [
+        {
+          "label": "Partial",
+          "dataset": "D05",
+          "ref_id": "CAT-D05-003",
+          "reasoning": "S2",
+          "case": "Finding states 'high-cardinality Zeek text columns (http_uri, dns_query) may cause overfitting' without explicitly naming protocol-payload shortcut leakage or covering ssl_* fields."
+        },
+        {
+          "label": "Related",
+          "dataset": "D02",
+          "ref_id": "CAT-D02-007",
+          "reasoning": "S0",
+          "case": "Finding notes class imbalance across DoS subtypes in Wednesday CICIDS2017 without mentioning Heartbleed (n=11) or the ~40,000:1 majority-to-minority ratio."
+        }
+      ]
+    },
+    {
+      "band": "C0",
+      "anchor_confidence": 0.30,
+      "title": "Low / Uncertain or Overclaim (Mandatory Human Review)",
+      "escalate_by_confidence": true,
+      "definition": "Weak, indirect, or conflicting evidence; suspected hallucination or Tier 3 PCAP-only overclaim; truncated/malformed input; or multiple competing catalogue entries map to the same vague finding.",
+      "examples": [
+        {
+          "label": "Not evaluable",
+          "dataset": "D02",
+          "ref_id": "CAT-D02-012",
+          "reasoning": "N/A",
+          "case": "Finding asserts 'DoS Hulk sets HTTP Connection: Close instead of Keep-Alive' from CSV alone without PCAP inspection (suspected Tier 3 overclaim)."
+        },
+        {
+          "label": "Related",
+          "dataset": "D08",
+          "ref_id": "CAT-D08-002",
+          "reasoning": "S2",
+          "case": "Finding vaguely notes 'IAT has high variance and large values' without mentioning timestamps, capture clock, or leakage."
+        }
+      ]
+    }
+  ],
+  "mandatory_escalation_rules": [
+    "confidence_band in {C0, C1} (anchor_confidence < 0.85)",
+    "proposed_label in {Partial, Related}",
+    "observability_tier == 'Tier 3' or tier3_overclaim_suspected == true",
+    "dataset_id in {D06, D06b}",
+    "self-consistency mismatch (signal_match == 1 with proposed_label == 'Miss', or signal_match == 0 with proposed_label == 'Exact')",
+    "unmatched finding flagged as potential novel V1"
+  ]
+}

@@ -17,49 +17,49 @@
       "max_retries": 2,
       "timeout_s": 180,
       "pricing_usd_per_1m": {
-        "input": null,
-        "cached_input": null,
-        "output": null
+        "input": 0.10,
+        "cached_input": 0.01,
+        "output": 0.50
       },
-      "notes": "Verify and fill exact unit pricing before computing E4 Pareto cost plots."
+      "notes": "OpenAI standard short-context (<272K) list pricing verified 2026-12-19."
     },
     "M2": {
       "experiment_group": "cross_provider",
-      "role": "Frontier proprietary model from a different provider (e.g., Google Gemini / Anthropic Claude)",
+      "role": "Frontier / high-capability proprietary model from a different provider (Google Gemini)",
       "capability_tier": "frontier",
-      "family": "REPLACE_ME (e.g., Google Gemini / Anthropic Claude)",
+      "family": "Google Gemini",
       "provider_mode": "openai_compatible_chat",
-      "model_id": "REPLACE_ME_FRONTIER_MODEL_ID",
+      "model_id": "gemini-helium",
       "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
       "api_key_env": "GEMINI_API_KEY",
       "reused_from_e1": false,
       "max_retries": 2,
       "timeout_s": 180,
       "pricing_usd_per_1m": {
-        "input": null,
-        "cached_input": null,
-        "output": null
+        "input": 1.50,
+        "cached_input": 0.075,
+        "output": 7.50
       },
-      "notes": "Example base_url is Gemini's OpenAI-compatible endpoint. For OpenRouter/Anthropic/etc., change base_url, api_key_env, and model_id."
+      "notes": "Google Gemini paid global standard tier verified 2026-12-19. Same-family note if Gemini Neon is used as matching judge on M2."
     },
     "M3": {
       "experiment_group": "cross_provider",
-      "role": "Open-weight model (e.g., Kimi, Qwen, DeepSeek)",
+      "role": "Open-weight model (Qwen3 235B A22B Instruct via OpenRouter)",
       "capability_tier": "open_weight",
-      "family": "REPLACE_ME (e.g., Kimi / Qwen / DeepSeek)",
+      "family": "Alibaba Qwen",
       "provider_mode": "openai_compatible_chat",
-      "model_id": "REPLACE_ME_OPEN_WEIGHT_MODEL_ID",
+      "model_id": "qwen/qwen3-235b-a22b-2507",
       "base_url": "https://openrouter.ai/api/v1",
       "api_key_env": "OPENROUTER_API_KEY",
       "reused_from_e1": false,
       "max_retries": 2,
       "timeout_s": 180,
       "pricing_usd_per_1m": {
-        "input": null,
+        "input": 0.09,
         "cached_input": null,
-        "output": null
+        "output": 0.55
       },
-      "notes": "Works with OpenRouter, Together, Groq, vLLM, or local Ollama (e.g., http://localhost:11434/v1)."
+      "notes": "Indicative OpenRouter provider rate verified 2026-12-19 (can swap to qwen/qwen3-32b if needed)."
     },
     "O1": {
       "experiment_group": "openai_capability",
@@ -74,11 +74,11 @@
       "max_retries": 2,
       "timeout_s": 180,
       "pricing_usd_per_1m": {
-        "input": null,
-        "cached_input": null,
-        "output": null
+        "input": 0.75,
+        "cached_input": 0.25,
+        "output": 4.50
       },
-      "notes": "Accepts temperature=0.0 on OpenAI Responses API."
+      "notes": "Accepts temperature=0.0 on OpenAI Responses API. List pricing verified 2026-12-19."
     },
     "O2": {
       "experiment_group": "openai_capability",
@@ -93,11 +93,11 @@
       "max_retries": 2,
       "timeout_s": 180,
       "pricing_usd_per_1m": {
-        "input": null,
-        "cached_input": null,
-        "output": null
+        "input": 0.10,
+        "cached_input": 0.01,
+        "output": 0.50
       },
-      "notes": "Matches M1 and ablation_common.json (0 new runs when reusing E1). Reasoning-default: temperature omitted by openai_response.py."
+      "notes": "Matches M1 and ablation_common.json (0 new runs when reusing E1). Reasoning-default: temperature omitted by openai_response.py. List pricing verified 2026-12-19."
     },
     "O3": {
       "experiment_group": "openai_capability",
@@ -112,11 +112,11 @@
       "max_retries": 2,
       "timeout_s": 240,
       "pricing_usd_per_1m": {
-        "input": null,
-        "cached_input": null,
-        "output": null
+        "input": 2.00,
+        "cached_input": 0.10,
+        "output": 10.00
       },
-      "notes": "Reasoning-default: temperature omitted by openai_response.py. Measures marginal S1/S2 recall & precision gain over luna and 5.4-mini."
+      "notes": "Reasoning-default: temperature omitted by openai_response.py. Measures marginal S1/S2 recall & precision gain over luna and 5.4-mini. List pricing (<272K) verified 2026-12-19."
     }
   }
 }

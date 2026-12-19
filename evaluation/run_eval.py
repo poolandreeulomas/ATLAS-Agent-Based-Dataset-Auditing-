@@ -41,10 +41,13 @@ MODELS_MATRIX = HERE / "models" / "models_matrix.json"
 FLOOD_PY = HERE / "baselines" / "flood_et_al" / ".venv" / "Scripts" / "python.exe"
 
 PY = sys.executable
-STAGE_ORDER = ["CANARY", "E3B", "E3A", "E1", "E6", "E2", "E4"]
+STAGE_ORDER = ["CANARY", "E3B", "E3A", "E1", "E3B_EXT", "E3A_EXT", "E1_EXT", "E6", "E2", "E4"]
 _state_lock = threading.Lock()
 
 # dataset_id -> (builtin config name | None, evaluation/configs json | None, flood metadata json)
+CORE_DATASET_IDS = ["D01", "D02", "D03", "D04", "D05", "D06"]
+EXTENDED_DATASET_IDS = ["D06b", "D07", "D08", "D09", "D11", "D12"]
+
 DATASETS: dict[str, dict[str, Any]] = {
     "D01": {"config_name": "unsw_nb15", "flood": "d01_unsw_nb15_train.json"},
     "D02": {"config_name": "cic_ids_2017", "flood": "d02_cicids2017_wed_raw.json"},
@@ -52,6 +55,12 @@ DATASETS: dict[str, dict[str, Any]] = {
     "D04": {"config_json": "d04_bot_iot_config.json", "flood": "d04_bot_iot.json"},
     "D05": {"config_json": "d05_ton_iot_config.json", "flood": "d05_ton_iot.json"},
     "D06": {"config_json": "d06_clean_synth_config.json", "flood": "d06_clean_synth.json"},
+    "D06b": {"config_json": "d06_clean_synth_config.json", "flood": "d06_clean_synth.json"},
+    "D07": {"config_json": "d07_cicids2018_config.json", "flood": "d07_cicids2018.json"},
+    "D08": {"config_json": "d08_ciciot2023_config.json", "flood": "d08_ciciot2023.json"},
+    "D09": {"config_json": "d09_ctu13_neris1_config.json", "flood": "d09_ctu13_neris1.json"},
+    "D11": {"config_json": "d11_kdd99_config.json", "flood": "d11_kdd99.json"},
+    "D12": {"config_json": "d12_nsl_kdd_config.json", "flood": "d12_nsl_kdd.json"},
 }
 
 
@@ -230,34 +239,39 @@ def build_jobs() -> list[Job]:
     # --- CANARY: cheapest live end-to-end check (1 cognitive-only run on the clean synthetic set)
     jobs.append(abl_job("CANARY", "01_only_cognitive", "D06", "canary"))
 
-    # --- E3b / E3a: free baselines on D01-D06
-    for ds in DATASETS:
-        out_dir = OUT / "baselines" / "deterministic_pipeline" / ds
-        jobs.append(Job(
-            job_id=f"E3B:{ds}", stage="E3B", kind="free",
-            cmd=[PY, _rel(HERE / "baselines" / "deterministic_pipeline" / "run_deterministic.py"),
-                 "--dataset-id", ds, "--csv", _rel(_dataset_csv(ds)), *_ds_args(ds), "--mode", "full",
-                 "--results", _rel(out_dir)],
-            out_dir=out_dir, est_minutes=prof["e3b_minutes"].get(ds, 5), est_eur=0.0,
-            inputs=_ds_input_files(ds), done_kind="e3b",
-        ))
-        out_dir = OUT / "baselines" / "flood_et_al" / ds
-        jobs.append(Job(
-            job_id=f"E3A:{ds}", stage="E3A", kind="free",
-            cmd=[str(FLOOD_PY), _rel(HERE / "baselines" / "flood_et_al" / "run_flood.py"),
-                 "--dataset-id", ds, "--csv", _rel(_dataset_csv(ds)),
-                 "--metadata", _rel(HERE / "baselines" / "flood_et_al" / "metadata_adapted" / DATASETS[ds]["flood"]),
-                 "--results", _rel(out_dir)],
-            out_dir=out_dir, est_minutes=prof["e3a_minutes"].get(ds, 15), est_eur=0.0,
-            inputs=[_dataset_csv(ds), FLOOD_PY], done_kind="e3a",
-        ))
+    # --- E3b / E3a: free baselines on core D01-D06 and extended D06b, D07-D09, D11-D12
+    for stage_prefix, ds_list in [("", CORE_DATASET_IDS), ("_EXT", EXTENDED_DATASET_IDS)]:
+        for ds in ds_list:
+            out_dir = OUT / "baselines" / "deterministic_pipeline" / ds
+            jobs.append(Job(
+                job_id=f"E3B{stage_prefix}:{ds}", stage=f"E3B{stage_prefix}", kind="free",
+                cmd=[PY, _rel(HERE / "baselines" / "deterministic_pipeline" / "run_deterministic.py"),
+                     "--dataset-id", ds, "--csv", _rel(_dataset_csv(ds)), *_ds_args(ds), "--mode", "full",
+                     "--results", _rel(out_dir)],
+                out_dir=out_dir, est_minutes=prof["e3b_minutes"].get(ds, 5), est_eur=0.0,
+                inputs=_ds_input_files(ds), done_kind="e3b",
+            ))
+            out_dir = OUT / "baselines" / "flood_et_al" / ds
+            jobs.append(Job(
+                job_id=f"E3A{stage_prefix}:{ds}", stage=f"E3A{stage_prefix}", kind="free",
+                cmd=[str(FLOOD_PY), _rel(HERE / "baselines" / "flood_et_al" / "run_flood.py"),
+                     "--dataset-id", ds, "--csv", _rel(_dataset_csv(ds)),
+                     "--metadata", _rel(HERE / "baselines" / "flood_et_al" / "metadata_adapted" / DATASETS[ds]["flood"]),
+                     "--results", _rel(out_dir)],
+                out_dir=out_dir, est_minutes=prof["e3a_minutes"].get(ds, 15), est_eur=0.0,
+                inputs=[_dataset_csv(ds), FLOOD_PY], done_kind="e3a",
+            ))
 
     # --- E1: full ATLAS (3 rounds + critic) — D01..D06 once + 2 extra seeds on anchors D01,D02,D04
-    for ds in DATASETS:
+    for ds in CORE_DATASET_IDS:
         jobs.append(abl_job("E1", "04_added_3_rounds", ds, "s1", gate="CANARY"))
     for ds in ["D01", "D02", "D04"]:
         for sd in ["s2", "s3"]:
             jobs.append(abl_job("E1", "04_added_3_rounds", ds, sd, gate="CANARY"))
+
+    # --- E1_EXT: extended benchmark (D06b, D07, D08, D09, D11, D12 x 1 seed)
+    for ds in EXTENDED_DATASET_IDS:
+        jobs.append(abl_job("E1_EXT", "04_added_3_rounds", ds, "s1", gate="CANARY"))
 
     # --- E6: L0 vs L1 on D02 (P02)
     for sd in seeds:

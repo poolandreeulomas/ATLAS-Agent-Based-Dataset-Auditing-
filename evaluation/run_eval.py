@@ -1,18 +1,4 @@
-"""Resumable, stage-by-stage evaluation orchestrator for ATLAS (SIGMETRICS 2027).
-
-Design goals
-------------
-* NEVER restart from zero: every job is a separate subprocess with its own output dir.
-  The filesystem (`eval_manifest.json` / baseline JSON) is the source of truth for "done";
-  `evaluation/outputs/pipeline_state.json` only adds attempts/timing/cost bookkeeping, so
-  losing the state file is harmless.
-* Re-running the same command skips finished jobs and retries only pending/failed ones.
-* Failed attempts are archived (`<dir>__failed_<n>`), never overwritten, then retried
-  (`--max-attempts`).
-* Paid (LLM) jobs are gated: canary first, preflight (CSV/config/API-key presence/placeholders),
-  `--limit`, `--max-cost-eur` budget guard, `--dry-run`.
-* Zero changes to `atlas/`; it only calls the existing run scripts in `evaluation/`.
-
+"""
 Commands (from nids-smell-audit/)
 ---------------------------------
   python evaluation/run_eval.py list      [--stage E1]
@@ -340,7 +326,7 @@ def run_job(job: Job, state: dict[str, Any], args: argparse.Namespace) -> tuple[
     js = state["jobs"].setdefault(job.job_id, {"attempts": 0, "history": []})
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     last = "failed"
-    for _ in range(args.max_attempts):
+    for local_try in range(1, args.max_attempts + 1):
         js["attempts"] += 1
         attempt = js["attempts"]
         js.update(status="running", started_at=datetime.now(timezone.utc).isoformat())
@@ -369,6 +355,7 @@ def run_job(job: Job, state: dict[str, Any], args: argparse.Namespace) -> tuple[
         js["history"].append({"attempt": attempt, "returncode": proc.returncode, "ok": ok,
                               "wall_s": round(dt, 1), "log": _rel(log_path), **facts})
         if ok:
+            facts.pop("status", None)
             js.update(status="done", finished_at=datetime.now(timezone.utc).isoformat(), **facts)
             save_state(state)
             return job.job_id, "done"
@@ -376,7 +363,7 @@ def run_job(job: Job, state: dict[str, Any], args: argparse.Namespace) -> tuple[
         js["status"] = "failed"
         save_state(state)
         archive_failed(job, attempt)
-        if attempt < args.max_attempts + (js["attempts"] - attempt):
+        if local_try < args.max_attempts:
             time.sleep(args.retry_wait_s)
     return job.job_id, last
 
@@ -477,7 +464,11 @@ def cmd_run(args: argparse.Namespace) -> int:
     with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as ex:
         futs = {ex.submit(run_job, j, state, args): j for j in runnable}
         for fut in as_completed(futs):
-            jid, res = fut.result()
+            try:
+                jid, res = fut.result()
+            except Exception as exc:  # a crashing worker must never abort the whole queue
+                jid, res = futs[fut].job_id, "failed"
+                print(f"  [EXCEPTION] {jid}: {exc!r}")
             results[jid] = res
             print(f"  [{res.upper():<10}] {jid}")
     save_state(state)

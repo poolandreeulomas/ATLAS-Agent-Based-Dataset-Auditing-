@@ -1,0 +1,46 @@
+{
+  "_comment": "Pre-registered evaluation cutoffs for converting Flood et al. (EuroS&P 2024) continuous CSV heuristic outputs (E3a) into Detected / Not detected per attack class. NOTE: Flood et al. do NOT print universal binary cutoff thresholds in their paper (Table 8 bolding is approximate; Sec. 3.3 used HDF_C > 0.7 for feature dropping). These cutoffs are explicitly pre-registered as evaluation adaptations before inspecting comparative results.",
+  "schema_version": "1.0",
+  "source_note": "Derived transparently from Flood et al. (2024) Sec. 3.3 (p. 5), Sec. 4.2 (pp. 8-9), and approximate Table 8 (p. 10) bolding bands.",
+  "tests": {
+    "CosineTest": {
+      "Cosine Weighted Average": {
+        "op": ">=",
+        "threshold": 0.93,
+        "smell_family": "poor_data_diversity",
+        "rationale": "Approximates Table 8 PDD_C bolding threshold (~0.93-0.95)."
+      },
+      "Cutoff Percentages_max": {
+        "op": ">=",
+        "threshold": 0.95,
+        "smell_family": "traffic_collapse",
+        "rationale": "Matches Flood et al. TC_C = max_i fraction(CS > 0.95), Table 8 bolding >= 0.95."
+      }
+    },
+    "SingleFeatureEfficacyTest": {
+      "max_f1": {
+        "op": ">=",
+        "threshold": 0.90,
+        "smell_family": "highly_dependent_features",
+        "rationale": "Strong single-feature shortcut cutoff (stricter than Flood Sec. 3.3 drop threshold 0.70 to avoid over-flagging; also report 0.70 and 0.95 sensitivity in appendix)."
+      },
+      "sensitivity_thresholds": [0.70, 0.95]
+    },
+    "NearestNeighboursTest": {
+      "Percentage": {
+        "op": ">=",
+        "threshold": 0.10,
+        "smell_family": "wrong_labels",
+        "rationale": "Matches approximate Table 8 WL_C bolding threshold (>= 0.10)."
+      }
+    },
+    "PortTest": {
+      "MislabelPortsPercent": {
+        "op": ">=",
+        "threshold": 0.12,
+        "smell_family": "unclear_ground_truth",
+        "rationale": "Matches approximate Table 8 UGT_C bolding threshold (>= 0.12)."
+      }
+    }
+  }
+}

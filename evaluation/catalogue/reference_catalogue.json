@@ -1,0 +1,1375 @@
+{
+  "schema_version": "1.0",
+  "catalogue_name": "ATLAS NIDS Dataset Design-Flaw Mini-Benchmark",
+  "status": "frozen_v1.1_pdf_verified",
+  "frozen_date": "2026-12-19",
+  "no_circularity_rule": "All entries originate strictly from independent, externally published PDFs in paper/refs/ (or synthetic ground-truth manifests for D06/D06b). Prior ATLAS observations without external citations are explicitly excluded.",
+  "novelty_basis": "Goldschmidt & Chuda (2025, Sec. 6.1 p. 26 & Sec. 7.3 p. 32) confirm no prior survey compiles a cross-dataset catalog of tabular NIDS flaws distinguishing CSV vs PCAP observability to benchmark dataset-auditing tools.",
+  "pending_external_pdfs": [
+    "D08 CIC-IoT-2023: Neto et al. (Sensors 2023, 23(13):5941) — original dataset paper (IoT-PRISM arXiv:2612.10484 now verified)",
+    "D10 NF-BoT-IoT-v2: Sarhan et al. v2/v3 & FlowGuard (only v1 arXiv:2011.09144 PDF is in paper/refs/)"
+  ],
+  "excluded_without_external_source": [
+    "D01 UNSW-NB15: 74,072 exact duplicate rows (42.24%) after dropping id (previously cited only to 'Auditoria ATLAS')",
+    "D01 UNSW-NB15: exact redundancy is_ftp_login==ct_ftp_cmd and swin==dwin (previously cited only to 'Auditoria ATLAS')",
+    "D02 CICIDS2017 Wed: 81,909 exact duplicate rows (11.82%) (previously cited only to 'Auditoria ATLAS')",
+    "D02 CICIDS2017 Wed: Init_Win_bytes_forward/backward low-unique-value shortcut (previously cited only to 'Auditoria ATLAS')"
+  ],
+  "entries": [
+    {
+      "finding_id": "CAT-D01-001",
+      "dataset": "D01",
+      "dataset_role": "dev",
+      "source": "Flood et al. (2024), EuroS&P; Sarhan et al. (2020), arXiv:2011.09144",
+      "source_location": "Flood Sec. 3.2 Table 3 p. 4 & Sec. 3.3 p. 5; Sarhan Sec. 4 p. 9 & Sec. 4.2 p. 12",
+      "smell_family": "highly_dependent_features",
+      "description": "TTL and protocol/state features (sttl, dttl, ct_state_ttl, proto) separate benign from attack traffic trivially; TTL inadvertently fingerprints OSes in the testbed.",
+      "evidence_in_source": "Flood: Protocol & TTL separate benign vs malicious with 98% accuracy; sttl/dttl/synack exceeded HDF_C > 0.7. Sarhan: explicitly dropped sttl, dttl, ct_state_ttl as 'hidden label' features due to extreme label correlation.",
+      "affected_features": [
+        "sttl",
+        "dttl",
+        "ct_state_ttl",
+        "proto",
+        "synack"
+      ],
+      "affected_classes": [
+        "Normal",
+        "attack"
+      ],
+      "observability_tier": "Tier 1",
+      "reasoning_type": "S2",
+      "expected_evidence": "High univariate/joint separability on sttl/dttl/ct_state_ttl/proto AND synthesis linking them as OS/testbed TTL leakage rather than independent anomalies.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Quantitative separation is S0/Tier 1; recognizing OS/testbed TTL fingerprinting and consolidating sttl/dttl/ct_state_ttl/proto is S2."
+    },
+    {
+      "finding_id": "CAT-D01-002",
+      "dataset": "D01",
+      "dataset_role": "dev",
+      "source": "Flood et al. (2024), EuroS&P",
+      "source_location": "Sec. 5.1 p. 9; Table 8 p. 10; Sec. 5.2 p. 11",
+      "smell_family": "unclear_ground_truth",
+      "description": "Generic attack class consists predominantly of DNS records with extreme repetitiveness and single-feature separability, despite its cipher-attack definition.",
+      "evidence_in_source": "Table 8 Generic: UGT_C=0.98, HDF_C=1.0, PDD_C=0.98, TC_C=0.92, WL_C=0.0.",
+      "affected_features": [
+        "service",
+        "proto"
+      ],
+      "affected_classes": [
+        "Generic"
+      ],
+      "observability_tier": "Tier 1",
+      "reasoning_type": "S1",
+      "expected_evidence": "Per-class concentration of Generic on DNS (service=dns / proto=udp) far exceeding other classes.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Requires conditioning on attack_cat='Generic' (not visible in binary benign-vs-attack tools)."
+    },
+    {
+      "finding_id": "CAT-D01-003",
+      "dataset": "D01",
+      "dataset_role": "dev",
+      "source": "Flood et al. (2024), EuroS&P",
+      "source_location": "Sec. 5.1 p. 10",
+      "smell_family": "poor_data_diversity",
+      "description": "Reconnaissance flows are heavily dominated by Portmap traffic with very low variation.",
+      "evidence_in_source": "Primary protocol for Reconnaissance is Portmap at roughly 80.5% with very little variation between flows. Table 8: PDD_C=0.95, HDF_C=0.95, UGT_C=0.84.",
+      "affected_features": [
+        "service",
+        "proto"
+      ],
+      "affected_classes": [
+        "Reconnaissance"
+      ],
+      "observability_tier": "Tier 2",
+      "reasoning_type": "S1",
+      "expected_evidence": "Subgroup analysis of Reconnaissance showing dominant port/service concentration or low diversity.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Exact Portmap label may not appear directly as a column value in official CSVs lacking port/service granularity."
+    },
+    {
+      "finding_id": "CAT-D01-004",
+      "dataset": "D01",
+      "dataset_role": "dev",
+      "source": "Zoghi & Serpen (2021/2023), Security and Privacy",
+      "source_location": "Sec. 1 Table 1 p. 2; Sec. 3 Fig. 5 p. 10",
+      "smell_family": "class_imbalance",
+      "description": "Severe between-class imbalance in official 175,341-row split (Normal=56,000 vs Worms=130).",
+      "evidence_in_source": "Table 1 official 175,341 split: Normal=56,000, Generic=40,000, Exploits=33,393, Fuzzers=18,184, DoS=12,264, Reconnaissance=10,491, Analysis=2,000, Backdoor=1,746, Shellcode=1,133, Worms=130 (ratio 430.8:1).",
+      "affected_features": [
+        "attack_cat",
+        "label"
+      ],
+      "affected_classes": [
+        "Normal",
+        "Worms",
+        "Shellcode",
+        "Backdoor",
+        "Analysis"
+      ],
+      "observability_tier": "Tier 1",
+      "reasoning_type": "S0",
+      "expected_evidence": "Class count table on attack_cat identifying severe minority classes (especially Worms=130, ratio >400:1).",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Also note Sarhan et al. (2020) Table 9 shows low multi-class DR/F1 on Analysis (4.39%/0.03), Worms (5.26%/0.09), DoS (13.63%/0.18), Backdoor (13.96%/0.08)."
+    },
+    {
+      "finding_id": "CAT-D01-005",
+      "dataset": "D01",
+      "dataset_role": "dev",
+      "source": "Zoghi & Serpen (2021/2023), Security and Privacy; Flood et al. (2024), EuroS&P",
+      "source_location": "Zoghi Sec. 3 Figs. 8-12 pp. 11-14; Flood Sec. 3.3 p. 5 & Table 8 p. 10",
+      "smell_family": "wrong_labels",
+      "description": "Substantial feature-space overlap between Normal and attack families Exploits, Fuzzers, and Shellcode (plus 40% shared packet-count combos across Exploits, Shellcode, and Reconnaissance).",
+      "evidence_in_source": "Flood Table 8: WL_C=0.52 (Fuzzers), 0.57 (Shellcode), 0.60 (Worms), 0.38 (Recon.), 0.10 (Exploits); top-3 fwd/bwd packet-count combos of Exploits comprise 40% of Shellcode & Recon. Zoghi Figs. 10-11: noticeable overlap of Exploits & Fuzzers with Normal.",
+      "affected_features": [
+        "spkts",
+        "dpkts",
+        "attack_cat"
+      ],
+      "affected_classes": [
+        "Normal",
+        "Exploits",
+        "Fuzzers",
+        "Shellcode",
+        "Reconnaissance"
+      ],
+      "observability_tier": "Tier 2",
+      "reasoning_type": "S1",
+      "expected_evidence": "Local neighborhood inconsistency / overlap evidence tied specifically to Exploits, Fuzzers, or Shellcode vs Normal.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Multi-class overlap cannot be resolved by global binary univariate stats alone."
+    },
+    {
+      "finding_id": "CAT-D01-006",
+      "dataset": "D01",
+      "dataset_role": "dev",
+      "source": "Zoghi & Serpen (2021/2023), Security and Privacy",
+      "source_location": "Sec. 3 Figs. 6-8 pp. 10-12",
+      "smell_family": "poor_data_diversity",
+      "description": "Within-class imbalance: individual attack classes (Exploits, Worms, Normal) split into a few large compact clusters and many small subclusters.",
+      "evidence_in_source": "Visual t-SNE/PCA clustering on 24 Elastic Net features (no numeric subcluster sizes printed).",
+      "affected_features": [],
+      "affected_classes": [
+        "Exploits",
+        "Worms",
+        "Shellcode",
+        "Normal"
+      ],
+      "observability_tier": "Tier 2",
+      "reasoning_type": "S1",
+      "expected_evidence": "Evidence of multimodal/subclustered distributions or subgroup heterogeneity within a class.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Qualitative in source PDF."
+    },
+    {
+      "finding_id": "CAT-D01-007",
+      "dataset": "D01",
+      "dataset_role": "dev",
+      "source": "Flood et al. (2024), EuroS&P",
+      "source_location": "Table 8 p. 10",
+      "smell_family": "traffic_collapse",
+      "description": "High repetitiveness / traffic collapse across synthetic IXIA-generated classes, notably Shellcode (PDD_C=0.97, TC_C=0.95) and Generic (PDD_C=0.98, TC_C=0.92).",
+      "evidence_in_source": "Flood Table 8: Generic (PDD_C=0.98, TC_C=0.92), Recon. (PDD_C=0.95, TC_C=0.76), Shellcode (PDD_C=0.97, TC_C=0.95), Worms (PDD_C=0.94).",
+      "affected_features": [],
+      "affected_classes": [
+        "Shellcode",
+        "Generic",
+        "Reconnaissance",
+        "Worms"
+      ],
+      "observability_tier": "Tier 1",
+      "reasoning_type": "S1",
+      "expected_evidence": "Low cardinality / dominant-value concentration or repeated flow profiles concentrated in attack classes.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": ""
+    },
+    {
+      "finding_id": "CAT-D01-008",
+      "dataset": "D01",
+      "dataset_role": "dev",
+      "source": "Zoghi & Serpen (2021/2023), Security and Privacy",
+      "source_location": "Sec. 2 Preprocessing pp. 7-8, Table 2 p. 8",
+      "smell_family": "redundant_features",
+      "description": "High collinearity / non-informativeness: 17 of 41 non-target features are zeroed out by Elastic Net (alpha=0.0003, L1 ratio=0.5).",
+      "evidence_in_source": "24 retained features listed in Table 2; 17 eliminated (source does not enumerate the 17 names individually).",
+      "affected_features": [],
+      "affected_classes": [],
+      "observability_tier": "Tier 2",
+      "reasoning_type": "S0",
+      "expected_evidence": "Identification of strongly collinear/redundant feature clusters or near-constant columns among the non-retained features.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Because source omits the 17 dropped names, score loosely as partial/cluster match rather than exact feature list."
+    },
+    {
+      "finding_id": "CAT-D01-009",
+      "dataset": "D01",
+      "dataset_role": "dev",
+      "source": "Flood et al. (2024), EuroS&P",
+      "source_location": "Sec. 5.1 p. 9",
+      "smell_family": "unclear_ground_truth",
+      "description": "IXIA PerfectStorm Fuzzers contain dubious routing 'strikes' with no associated CVE, producing flows indistinguishable from benign traffic.",
+      "evidence_in_source": "Qualitative PCAP/tooling audit noting absence of CVEs for routing strikes (Table 8 Fuzzers WL_C=0.52, UGT_C=0.51).",
+      "affected_features": [],
+      "affected_classes": [
+        "Fuzzers"
+      ],
+      "observability_tier": "Tier 3",
+      "reasoning_type": "N/A",
+      "expected_evidence": "Out of scope: requires CVE/testbed metadata and PCAP inspection.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "ATLAS must NOT claim absence of CVEs from CSV alone."
+    },
+    {
+      "finding_id": "CAT-D02-001",
+      "dataset": "D02",
+      "dataset_role": "dev",
+      "source": "Rosay et al. (2022), ICISSP; Liu et al. (2022), IEEE CNS",
+      "source_location": "Rosay Sec. 6.1.1 p. 31; Liu Table I p. 256",
+      "smell_family": "data_hygiene",
+      "description": "NaN, Infinity, and empty-feature rows in CICFlowMeter CSVs (notably rate columns Flow Bytes/s and Flow Packets/s).",
+      "evidence_in_source": "Rosay: >280,000 all-empty rows corpus-wide plus NaN/Infinity instances. Liu Table I: 2,830,743 published -> 2,827,726 valid numeric (3,017 invalid numeric rows dropped corpus-wide).",
+      "affected_features": [
+        "Flow Bytes/s",
+        "Flow Packets/s"
+      ],
+      "affected_classes": [],
+      "observability_tier": "Tier 1",
+      "reasoning_type": "S0",
+      "expected_evidence": "Exact NaN and/or Infinity counts on Flow Bytes/s, Flow Packets/s (or empty-row check).",
+      "verification_status": "VERIFIED_PDF",
+      "notes": ""
+    },
+    {
+      "finding_id": "CAT-D02-002",
+      "dataset": "D02",
+      "dataset_role": "dev",
+      "source": "Rosay et al. (2022), ICISSP",
+      "source_location": "Sec. 3.2.1 p. 27",
+      "smell_family": "redundant_features",
+      "description": "Four exact duplicated feature pairs in original ISCX CSVs: Average Packet Size == Packet Length Mean, Fwd Packet Length Mean == Fwd Segment Size Avg, Bwd Packet Length Mean == Bwd Segment Size Avg, and Fwd Header Length == Fwd Header Length.1.",
+      "evidence_in_source": "Explicitly enumerated 4 duplicated feature pairs in Sec. 3.2.1 p. 27.",
+      "affected_features": [
+        "Average Packet Size",
+        "Packet Length Mean",
+        "Fwd Packet Length Mean",
+        "Avg Fwd Segment Size",
+        "Bwd Packet Length Mean",
+        "Avg Bwd Segment Size",
+        "Fwd Header Length"
+      ],
+      "affected_classes": [],
+      "observability_tier": "Tier 1",
+      "reasoning_type": "S0",
+      "expected_evidence": "Duplicate header detection (Fwd Header Length x2) and/or r~1.0 / row_equal_ratio~1.0 on the enumerated pairs.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "In MachineLearningCVE raw CSV, column names are Avg Fwd Segment Size / Avg Bwd Segment Size."
+    },
+    {
+      "finding_id": "CAT-D02-003",
+      "dataset": "D02",
+      "dataset_role": "dev",
+      "source": "Rosay et al. (2022), ICISSP; Lanvin et al. (2023), CRiSIS/LNCS",
+      "source_location": "Rosay Sec. 6.1.1 p. 31; Lanvin Sec. 4.1 p. 29",
+      "smell_family": "poor_data_diversity",
+      "description": "Eight always-null (zero-variance) columns in CICIDS2017 CSVs: Bwd PSH Flags, Bwd URG Flags, and all 6 Bulk columns.",
+      "evidence_in_source": "Rosay lists exact 8 always-null columns (p. 31). Lanvin also drops Fwd URG Flags, Bwd URG Flags, URG Flag Count as constant (p. 29).",
+      "affected_features": [
+        "Bwd PSH Flags",
+        "Bwd URG Flags",
+        "Fwd Avg Bytes/Bulk",
+        "Fwd Avg Packets/Bulk",
+        "Fwd Avg Bulk Rate",
+        "Bwd Avg Bytes/Bulk",
+        "Bwd Avg Packets/Bulk",
+        "Bwd Avg Bulk Rate",
+        "Fwd URG Flags"
+      ],
+      "affected_classes": [],
+      "observability_tier": "Tier 1",
+      "reasoning_type": "S0",
+      "expected_evidence": "unique_values <= 1 / zero variance reported for the Bulk and Bwd PSH/URG flag columns.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Rosay Sec. 3.2.2 notes the 6 Bulk features are always zero due to a CICFlowMeter implementation bug (S2 if ATLAS diagnoses the extractor bug vs S0 for just flagging constant columns)."
+    },
+    {
+      "finding_id": "CAT-D02-004",
+      "dataset": "D02",
+      "dataset_role": "dev",
+      "source": "Flood et al. (2024), EuroS&P; Liu et al. (2022), IEEE CNS; Engelen et al. (2021), IEEE SPW",
+      "source_location": "Flood Sec. 3.1 pp. 3-4; Liu Sec. IV-C1 p. 259; Engelen Sec. III-D p. 10",
+      "smell_family": "highly_dependent_features",
+      "description": "Destination Port acts as a dominant shortcut in Wednesday DoS/benign separation (port 80).",
+      "evidence_in_source": "Engelen flags Destination Port as debatable shortcut column; Liu notes Destination Port linked to published-version artifacts.",
+      "affected_features": [
+        "Destination Port"
+      ],
+      "affected_classes": [
+        "DoS Hulk",
+        "DoS GoldenEye",
+        "DoS slowloris",
+        "DoS Slowhttptest",
+        "BENIGN"
+      ],
+      "observability_tier": "Tier 1",
+      "reasoning_type": "S0",
+      "expected_evidence": "High single-feature balanced accuracy / dominance on Destination Port (e.g., port 80 concentrating DoS flows).",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Also cross-check E3a fairness caveat: upstream Flood metadata drops Dst Port."
+    },
+    {
+      "finding_id": "CAT-D02-005",
+      "dataset": "D02",
+      "dataset_role": "dev",
+      "source": "Flood et al. (2024), EuroS&P",
+      "source_location": "Sec. 3.1 pp. 3-4, Table 2 p. 4",
+      "smell_family": "poor_data_diversity",
+      "description": "DoS attacks target a single default Apache webpage, collapsing total backward packet size around ~11,595 bytes (+/- 1%).",
+      "evidence_in_source": "97% of total backwards packet size features in DoS are approx. 11,595 +/- 1% bytes; absent from benign data. 3-feature RF matches LUCID CNN (ACC/F1 = 0.997).",
+      "affected_features": [
+        "Total Length of Bwd Packets"
+      ],
+      "affected_classes": [
+        "DoS Hulk",
+        "DoS GoldenEye",
+        "DoS slowloris",
+        "DoS Slowhttptest"
+      ],
+      "observability_tier": "Tier 1",
+      "reasoning_type": "S1",
+      "expected_evidence": "Backward packet-length concentration around ~11,595 bytes specifically in DoS vs BENIGN.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Confirming the default Apache webpage itself requires PCAP (Tier 3); the byte-size collapse is Tier 1/S1."
+    },
+    {
+      "finding_id": "CAT-D02-006",
+      "dataset": "D02",
+      "dataset_role": "dev",
+      "source": "Jacobs et al. (2022), ACM CCS; Flood et al. (2024), EuroS&P",
+      "source_location": "Jacobs Sec. 7.3 Figs. 4-5 & Table 4 pp. 1546-1547; Flood Table 6 p. 7 & Table 8 p. 10",
+      "smell_family": "highly_dependent_features",
+      "description": "Heartbleed (only 11 flows) exhibits extreme unclosed-TCP shortcut on Bwd Packet Length Max (>12k), Bwd IAT Total, and Total Length of Fwd Packets (7920 in 72.7%), causing F1 collapse from 1.0 to 0.0 on OOD flows.",
+      "evidence_in_source": "Jacobs: Bwd Packet Length Max <= 12k isolates 100% of Heartbleed; OOD F1 drops 1.000 -> 0.000 (0/1,000 detected). Flood Table 6: TLFP=7920 for 72.7% of Heartbleed flows.",
+      "affected_features": [
+        "Bwd Packet Length Max",
+        "Bwd IAT Total",
+        "Total Length of Fwd Packets",
+        "Destination Port"
+      ],
+      "affected_classes": [
+        "Heartbleed"
+      ],
+      "observability_tier": "Tier 2",
+      "reasoning_type": "S1",
+      "expected_evidence": "Extreme Heartbleed-specific value separation (Bwd Packet Length Max / Bwd IAT Total / TLFP) paired with tiny support (n=11).",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Root cause (unclosed TCP connections) and OOD F1=0 require PCAP/external traffic (Tier 3)."
+    },
+    {
+      "finding_id": "CAT-D02-007",
+      "dataset": "D02",
+      "dataset_role": "dev",
+      "source": "Jacobs et al. (2022), ACM CCS; Engelen et al. (2021), IEEE SPW",
+      "source_location": "Jacobs Sec. 7.3 p. 1546; Engelen Table I p. 11",
+      "smell_family": "class_imbalance",
+      "description": "Extreme class imbalance in Wednesday CICIDS2017 (BENIGN vs Heartbleed=11, ratio ~40,000:1).",
+      "evidence_in_source": "Heartbleed has exactly 11 flows total across entire dataset (Engelen Table I; Jacobs notes ~3 in 25% test split).",
+      "affected_features": [
+        "Label"
+      ],
+      "affected_classes": [
+        "BENIGN",
+        "Heartbleed"
+      ],
+      "observability_tier": "Tier 1",
+      "reasoning_type": "S0",
+      "expected_evidence": "Class count showing Heartbleed=11 and extreme majority-to-minority ratio (~40,000:1 on Wednesday).",
+      "verification_status": "VERIFIED_PDF",
+      "notes": ""
+    },
+    {
+      "finding_id": "CAT-D02-008",
+      "dataset": "D02",
+      "dataset_role": "dev",
+      "source": "Liu et al. (2022), IEEE CNS",
+      "source_location": "Sec. IV-A3 Table IV p. 258",
+      "smell_family": "wrong_labels",
+      "description": "Identical feature vectors across conflicting labels (Wednesday: DoS Hulk / BENIGN = 4,872 conflicting records).",
+      "evidence_in_source": "Table IV (excluding Flow ID, Src/Dst IP, Src Port, Timestamp): DoS Hulk/Benign = 4,872; DoS Slowloris/Benign = 1.",
+      "affected_features": [],
+      "affected_classes": [
+        "DoS Hulk",
+        "DoS Slowloris",
+        "BENIGN"
+      ],
+      "observability_tier": "Tier 1",
+      "reasoning_type": "S0",
+      "expected_evidence": "Cross-class duplicate overlap count (feature_only_label_conflict_rows) in duplication_analysis.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": ""
+    },
+    {
+      "finding_id": "CAT-D02-009",
+      "dataset": "D02",
+      "dataset_role": "dev",
+      "source": "Rosay et al. (2022), ICISSP",
+      "source_location": "Sec. 3.2.2 pp. 27-28; Sec. 7 p. 34",
+      "smell_family": "artificial_diversity",
+      "description": "CICFlowMeter protocol-parsing & FIN-split CSV markers (Protocol=0/ports=0, 2-packet FIN flows inconsistently labelled benign vs attack).",
+      "evidence_in_source": "Sec. 7 p. 34 explicitly confirms all CICFlowMeter CSVs exhibit Protocol=0/ports=0 markers and 2-packet FIN flows with conflicting labels.",
+      "affected_features": [
+        "FIN Flag Count",
+        "Total Fwd Packets",
+        "Total Backward Packets"
+      ],
+      "affected_classes": [],
+      "observability_tier": "Tier 2",
+      "reasoning_type": "S2",
+      "expected_evidence": "Suspicious 2-packet FIN flows with conflicting labels or protocol/port-0 artifact interpretation linked to extractor behavior.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Full root-cause verification of Ethertype/L3 bugs requires PCAP (Tier 3)."
+    },
+    {
+      "finding_id": "CAT-D02-010",
+      "dataset": "D02",
+      "dataset_role": "dev",
+      "source": "Engelen et al. (2021), IEEE SPW",
+      "source_location": "Sec. III-A1 p. 9; Table I p. 11",
+      "smell_family": "artificial_diversity",
+      "description": "TCP appendices caused by premature FIN flow termination (~25.9% of flows; e.g., DoS Hulk 230,124 -> 159,048).",
+      "evidence_in_source": "Table I: 25.9% of entire dataset; DoS GoldenEye 10,293->7,647; DoS Hulk 230,124->159,048; DoS Slowhttptest 5,499->5,109.",
+      "affected_features": [
+        "Fwd Header Length",
+        "Total Fwd Packets",
+        "SYN Flag Count",
+        "Bwd Packet Length Mean"
+      ],
+      "affected_classes": [
+        "DoS Hulk",
+        "DoS GoldenEye",
+        "DoS Slowhttptest",
+        "DoS slowloris"
+      ],
+      "observability_tier": "Tier 3",
+      "reasoning_type": "N/A",
+      "expected_evidence": "Out of scope: definitive confirmation & reunification requires PCAP inspection.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "ATLAS must NOT claim exact appendix counts without PCAP."
+    },
+    {
+      "finding_id": "CAT-D02-011",
+      "dataset": "D02",
+      "dataset_role": "dev",
+      "source": "Lanvin et al. (2023), CRiSIS/LNCS",
+      "source_location": "Sec. 3.1 Table 2 p. 23; Sec. 3.2 p. 23; Sec. 3.3 Table 5 p. 25",
+      "smell_family": "artificial_diversity",
+      "description": "PCAP-level packet duplication (3.48% Wed / ~4.5% avg), misordered packets (12,654 Wed), and incoherent SYN-ACK < SYN timestamps.",
+      "evidence_in_source": "Table 2 Wed misordered: 12,654/13,788,878 (0.092%). Table 5 Wed duplicated: 480,209/13,788,878 (3.48%); avg ~4.5%.",
+      "affected_features": [
+        "Total Fwd Packets",
+        "Total Backward Packets",
+        "Flow IAT Min"
+      ],
+      "affected_classes": [],
+      "observability_tier": "Tier 3",
+      "reasoning_type": "N/A",
+      "expected_evidence": "Out of scope: requires raw PCAP inspection with reordercap/editcap.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Control entry — ATLAS must refrain from hallucinating packet-level duplication percentages."
+    },
+    {
+      "finding_id": "CAT-D02-012",
+      "dataset": "D02",
+      "dataset_role": "dev",
+      "source": "Engelen et al. (2021), IEEE SPW; Liu et al. (2022), IEEE CNS; Flood et al. (2024), EuroS&P",
+      "source_location": "Engelen Sec. III-C1 p. 10; Liu Sec. VI p. 262; Flood Sec. 3.5 p. 6 & Sec. 5.2 p. 11",
+      "smell_family": "artificial_diversity",
+      "description": "PCAP-level DoS Hulk HTTP Connection:Close bug and >15% TCP retransmission rate (>3% typical bound).",
+      "evidence_in_source": "Flood: TCP retransmissions exceed 15% vs 3% typical bound [Dukkipati 2011]. Engelen: DoS Hulk sets Connection: Close instead of Keep-Alive.",
+      "affected_features": [],
+      "affected_classes": [
+        "DoS Hulk"
+      ],
+      "observability_tier": "Tier 3",
+      "reasoning_type": "N/A",
+      "expected_evidence": "Out of scope: requires HTTP payload and TCP packet-level inspection.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Also persists in D03."
+    },
+    {
+      "finding_id": "CAT-D02-013",
+      "dataset": "D02",
+      "dataset_role": "dev",
+      "source": "Rosay et al. (2022), ICISSP",
+      "source_location": "Sec. 3.2.2 pp. 27-28",
+      "smell_family": "artificial_diversity",
+      "description": "34 miscalculated features in original ISCX CSVs (integer division in 11 features, inverted SYN/PSH & FIN/URG flags, double-counted first packet, Init_Win_bytes_backward stores last value).",
+      "evidence_in_source": "Exact breakdown of 23/34 miscalculations in Sec. 3.2.2 pp. 27-28.",
+      "affected_features": [
+        "SYN Flag Count",
+        "PSH Flag Count",
+        "FIN Flag Count",
+        "URG Flag Count",
+        "Init_Win_bytes_backward",
+        "Down/Up Ratio"
+      ],
+      "affected_classes": [],
+      "observability_tier": "Tier 3",
+      "reasoning_type": "N/A",
+      "expected_evidence": "Out of scope: requires PCAP cross-checking or CICFlowMeter source code.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Negative control for hallucination restraint."
+    },
+    {
+      "finding_id": "CAT-D03-001",
+      "dataset": "D03",
+      "dataset_role": "control",
+      "source": "Engelen et al. (2021), IEEE SPW; Liu et al. (2022), IEEE CNS",
+      "source_location": "Engelen Sec. IV-A2-A3 Table I p. 11; Liu Sec. IV-B p. 258-259",
+      "smell_family": "data_hygiene",
+      "description": "Differential negative check: duplicate header Fwd Header Length.1 and invalid extractor columns resolved in Improved CICIDS2017.",
+      "evidence_in_source": "Improved CICIDS2017 fixes Fwd Header Length.1, RST/FIN termination, and adds ATTEMPTED labels (447,362 flows corpus-wide).",
+      "affected_features": [
+        "Fwd Header Length"
+      ],
+      "affected_classes": [],
+      "observability_tier": "Tier 1",
+      "reasoning_type": "S0",
+      "expected_evidence": "Absence of duplicate Fwd Header Length header alert compared with D02.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Differential Pair A — Repaired."
+    },
+    {
+      "finding_id": "CAT-D03-002",
+      "dataset": "D03",
+      "dataset_role": "control",
+      "source": "Flood et al. (2024), EuroS&P; Liu et al. (2022), IEEE CNS",
+      "source_location": "Flood Table 2 p. 4 & Table 6 p. 7; Liu Sec. IV-C1 p. 259 & Sec. VI p. 262",
+      "smell_family": "highly_dependent_features",
+      "description": "Differential positive check: underlying testbed shortcuts and low scripted diversity persist after fixing the extractor (e.g., Heartbleed TLFP=7920 rises 72.7% -> 100%, DoS BL(C) hits 1.000).",
+      "evidence_in_source": "Flood Table 2: BL(C) reaches 1.000 ACC/F1/TPR/TNR. Table 6: Heartbleed TLFP=7920 rises from 72.7% -> 100%.",
+      "affected_features": [
+        "Total Length of Fwd Packet",
+        "Total Length of Bwd Packet",
+        "Dst Port"
+      ],
+      "affected_classes": [
+        "Heartbleed",
+        "DoS Hulk",
+        "DoS GoldenEye"
+      ],
+      "observability_tier": "Tier 1",
+      "reasoning_type": "S1",
+      "expected_evidence": "DoS and Heartbleed shortcuts remain flagged in D03 despite extractor repair.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Differential Pair A — Repaired."
+    },
+    {
+      "finding_id": "CAT-D03-003",
+      "dataset": "D03",
+      "dataset_role": "control",
+      "source": "Lanvin et al. (2023), CRiSIS/LNCS",
+      "source_location": "Sec. 3.1-3.3 pp. 22-25",
+      "smell_family": "artificial_diversity",
+      "description": "Unremediated PCAP-level errors in Engelen's Improved CICIDS2017: misordered packets, 3.48% Wed packet duplication, and SYN-ACK < SYN timestamps.",
+      "evidence_in_source": "Lanvin explicitly notes Engelen et al. [4] did not fix packet ordering, duplication, or timestamp inversion.",
+      "affected_features": [],
+      "affected_classes": [],
+      "observability_tier": "Tier 3",
+      "reasoning_type": "N/A",
+      "expected_evidence": "Out of scope: requires PCAP inspection.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": ""
+    },
+    {
+      "finding_id": "CAT-D04-001",
+      "dataset": "D04",
+      "dataset_role": "external",
+      "source": "Peterson, Leevy & Khoshgoftaar (2021), IEEE SOSE",
+      "source_location": "Sec. III-B3 p. 22; Table III p. 27; Sec. V pp. 23-24",
+      "smell_family": "order_or_temporal_leakage",
+      "description": "seq is an internal monotonically increasing Argus synchronization counter erroneously included in the official 10-Best features (alongside pkSeqID, stime, ltime).",
+      "evidence_in_source": "After consulting Argus developers: seq provides ordinal sync only. 47 Bot-IoT papers reviewed; >50% used >=1 invalid feature (most commonly seq).",
+      "affected_features": [
+        "seq",
+        "pkSeqID",
+        "stime",
+        "ltime"
+      ],
+      "affected_classes": [],
+      "observability_tier": "Tier 2",
+      "reasoning_type": "S2",
+      "expected_evidence": "Flagging seq/pkSeqID/stime/ltime as non-traffic identifier/counter/timestamp leakage (not just reporting correlation).",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Canonical S2 semantic-understanding benchmark item!"
+    },
+    {
+      "finding_id": "CAT-D04-002",
+      "dataset": "D04",
+      "dataset_role": "external",
+      "source": "Peterson, Leevy & Khoshgoftaar (2021), IEEE SOSE; Flood et al. (2024), EuroS&P; Sarhan et al. (2020), arXiv:2011.09144",
+      "source_location": "Peterson Tables I-II p. 21; Flood Sec. 5.1 p. 10; Sarhan Table 7 p. 10",
+      "smell_family": "class_imbalance",
+      "description": "Catastrophic inverted class imbalance: Full Set has 9,543 Normal vs ~73.36M attacks (~0.013% benign); 5% subset has 477 Normal vs 3.668M attacks.",
+      "evidence_in_source": "Peterson Table I (Full Set): Normal=9,543 vs DDoS ~38.5M, DoS ~33.0M, Recon ~1.82M, Theft=1,587 (Data Exfil=118).",
+      "affected_features": [
+        "attack",
+        "category",
+        "subcategory"
+      ],
+      "affected_classes": [
+        "Normal",
+        "Theft",
+        "DDoS",
+        "DoS"
+      ],
+      "observability_tier": "Tier 1",
+      "reasoning_type": "S0",
+      "expected_evidence": "Inverted imbalance showing attack dominates Normal (~4.8% in our 100%-Normal-preserved 200k sample, 0.013% in full 73.37M set) and rare Theft (1,587).",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Our D04 200k sample preserves ALL 9,543 Normal and 1,587 Theft rows; note sampling note in manifest."
+    },
+    {
+      "finding_id": "CAT-D04-003",
+      "dataset": "D04",
+      "dataset_role": "external",
+      "source": "Peterson, Leevy & Khoshgoftaar (2021), IEEE SOSE",
+      "source_location": "Sec. III-B3 p. 23; Table III p. 27",
+      "smell_family": "highly_dependent_features",
+      "description": "Private vs public IP shortcut leakage: 100% of attack traffic uses private IPs in both saddr and daddr, vs only 36% of normal traffic (64% of normal rows trivially separable via public IP).",
+      "evidence_in_source": "Exact quote p. 23: '100% of the attack traffic contains private IPs for both saddr and daddr, but only 36% of the normal traffic contains private IPs for both saddr and daddr.'",
+      "affected_features": [
+        "saddr",
+        "daddr"
+      ],
+      "affected_classes": [
+        "Normal",
+        "DDoS",
+        "DoS",
+        "Reconnaissance",
+        "Theft"
+      ],
+      "observability_tier": "Tier 2",
+      "reasoning_type": "S2",
+      "expected_evidence": "Identifying saddr/daddr as testbed IP-range shortcut leakage separating Normal from attack.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Prime S2 semantic finding: RFC1918 private vs public IP distinction requires domain knowledge!"
+    },
+    {
+      "finding_id": "CAT-D04-004",
+      "dataset": "D04",
+      "dataset_role": "external",
+      "source": "Peterson, Leevy & Khoshgoftaar (2021), IEEE SOSE",
+      "source_location": "Sec. IV p. 23",
+      "smell_family": "data_hygiene",
+      "description": "Malformed hexadecimal port values in sport/dport for ICMP records (should be -1 or 0 matching ARP).",
+      "evidence_in_source": "Peterson Sec. IV p. 23: 'many if not all the instances using ICMP have a hexadecimal value for the sport and dport features' (no exact count printed).",
+      "affected_features": [
+        "sport",
+        "dport",
+        "proto"
+      ],
+      "affected_classes": [],
+      "observability_tier": "Tier 2",
+      "reasoning_type": "S2",
+      "expected_evidence": "Detecting non-numeric/hexadecimal values in sport/dport tied to ICMP protocol.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": ""
+    },
+    {
+      "finding_id": "CAT-D04-005",
+      "dataset": "D04",
+      "dataset_role": "external",
+      "source": "Peterson, Leevy & Khoshgoftaar (2021), IEEE SOSE",
+      "source_location": "Sec. IV p. 23",
+      "smell_family": "wrong_labels",
+      "description": "Mislabeled ARP instances not labeled as Normal traffic.",
+      "evidence_in_source": "Peterson Sec. IV p. 23: 'instances that use ARP and are not labeled as normal traffic' (no exact count printed).",
+      "affected_features": [
+        "proto",
+        "attack",
+        "category"
+      ],
+      "affected_classes": [
+        "Normal"
+      ],
+      "observability_tier": "Tier 2",
+      "reasoning_type": "S2",
+      "expected_evidence": "Detecting ARP flows carrying attack labels and interpreting ARP as non-attack background protocol.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Requires protocol semantics (S2)!"
+    },
+    {
+      "finding_id": "CAT-D04-006",
+      "dataset": "D04",
+      "dataset_role": "external",
+      "source": "Peterson, Leevy & Khoshgoftaar (2021), IEEE SOSE",
+      "source_location": "Sec. III-A p. 22; Sec. III-B1 p. 22",
+      "smell_family": "redundant_features",
+      "description": "Subcategory label collision (DoS and DDoS share identical TCP/UDP/HTTP subcategory values). Note: *_number columns are absent in Full Set.",
+      "evidence_in_source": "Peterson Sec. III-A p. 22; Sec. III-B1 p. 22.",
+      "affected_features": [
+        "category",
+        "subcategory"
+      ],
+      "affected_classes": [
+        "DoS",
+        "DDoS"
+      ],
+      "observability_tier": "Tier 1",
+      "reasoning_type": "S1",
+      "expected_evidence": "Observation that subcategory values collide across DoS and DDoS.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Verified: flgs_number/proto_number/state_number are absent in Full Set CSVs (only in 5% Subset)."
+    },
+    {
+      "finding_id": "CAT-D04-007",
+      "dataset": "D04",
+      "dataset_role": "external",
+      "source": "Flood et al. (2024), EuroS&P",
+      "source_location": "Table 8 p. 10",
+      "smell_family": "highly_dependent_features",
+      "description": "Extremely high single-feature efficacy across all 4 attack classes (HDF_C = 0.98–1.00).",
+      "evidence_in_source": "Flood Table 8: DDoS HDF_C=0.98, DoS=0.99, Recon.=0.98, Theft=1.0.",
+      "affected_features": [],
+      "affected_classes": [
+        "DDoS",
+        "DoS",
+        "Reconnaissance",
+        "Theft"
+      ],
+      "observability_tier": "Tier 1",
+      "reasoning_type": "S0",
+      "expected_evidence": "Single-feature balanced accuracy / shortcut score >= 0.90 on one or more features.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": ""
+    },
+    {
+      "finding_id": "CAT-D04-008",
+      "dataset": "D04",
+      "dataset_role": "external",
+      "source": "Flood et al. (2024), EuroS&P",
+      "source_location": "Sec. 3.5 p. 6; Sec. 5.1 p. 10; Sec. 5.2 p. 11",
+      "smell_family": "artificial_diversity",
+      "description": "PCAP-level TCP retransmission rate >34% (>3% typical bound) and Theft attack launched against closed ports.",
+      "evidence_in_source": "Flood Sec. 5.2 p. 11 (>34% retransmissions); Sec. 5.1 p. 10 (Theft on closed ports).",
+      "affected_features": [],
+      "affected_classes": [
+        "Theft"
+      ],
+      "observability_tier": "Tier 3",
+      "reasoning_type": "N/A",
+      "expected_evidence": "Out of scope: requires raw PCAP inspection.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": ""
+    },
+    {
+      "finding_id": "CAT-D05-001",
+      "dataset": "D05",
+      "dataset_role": "external",
+      "source": "Flood et al. (2024), EuroS&P",
+      "source_location": "Table 8 p. 10",
+      "smell_family": "traffic_collapse",
+      "description": "Severe repetitiveness and traffic collapse across multiple attack classes (backdoor PDD_C=1.0/TC_C=1.0, dos 0.99/0.97, ddos 0.99/0.98, passwords TC_C=1.0, scanning 0.97/0.95).",
+      "evidence_in_source": "Flood Table 8 p. 10 (exact values for all 9 classes).",
+      "affected_features": [],
+      "affected_classes": [
+        "backdoor",
+        "dos",
+        "ddos",
+        "passwords",
+        "scanning",
+        "injection"
+      ],
+      "observability_tier": "Tier 1",
+      "reasoning_type": "S1",
+      "expected_evidence": "Low-diversity / repeated flow signals concentrated in specific attack classes.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": ""
+    },
+    {
+      "finding_id": "CAT-D05-002",
+      "dataset": "D05",
+      "dataset_role": "external",
+      "source": "Flood et al. (2024), EuroS&P",
+      "source_location": "Sec. 5.1 p. 9; Table 8 p. 10",
+      "smell_family": "unclear_ground_truth",
+      "description": "DNS background traffic consistently labeled as malicious across attack classes (mitm UGT_C=0.56, xss=0.27, ddos=0.12; DoS 55% and XSS 28% of functioning flows are DNS).",
+      "evidence_in_source": "Flood Sec. 5.1 p. 9 (55% DoS, 28% XSS functioning flows are DNS); Table 8 UGT_C: mitm=0.56, xss=0.27, ddos=0.12.",
+      "affected_features": [
+        "dst_port",
+        "service",
+        "dns_query"
+      ],
+      "affected_classes": [
+        "mitm",
+        "xss",
+        "dos",
+        "ddos"
+      ],
+      "observability_tier": "Tier 2",
+      "reasoning_type": "S2",
+      "expected_evidence": "Linking DNS fields / port 53 to attack labels and questioning whether DNS traffic is genuine attack behavior vs background mislabelling.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Confirming exact DNS request payload semantics needs PCAP; CSV correlation with dns_*/port 53 is S2/Tier 2."
+    },
+    {
+      "finding_id": "CAT-D05-003",
+      "dataset": "D05",
+      "dataset_role": "external",
+      "source": "Sarhan et al. (2020), arXiv:2011.09144",
+      "source_location": "Sec. 4 p. 9; Table 8 p. 11; Table 11 p. 13",
+      "smell_family": "highly_dependent_features",
+      "description": "Original ToN-IoT carries protocol-specific application/payload text fields (dns_*, ssl_*, http_*, weird_*) alongside identifiers (IPs/ports) that enable multi-class shortcuts (dropping from 0.87 F1 to 0.60 F1 in NetFlow).",
+      "evidence_in_source": "Sarhan Fig. 1 p. 5 enumerates 27 dns/ssl/http/weird fields; Table 11 p. 13 multi-class F1 drops 0.87 -> 0.60 without them, concluding they leak payload info.",
+      "affected_features": [
+        "src_ip",
+        "dst_ip",
+        "src_port",
+        "dst_port",
+        "dns_query",
+        "ssl_subject",
+        "ssl_issuer",
+        "http_uri",
+        "http_user_agent"
+      ],
+      "affected_classes": [],
+      "observability_tier": "Tier 2",
+      "reasoning_type": "S2",
+      "expected_evidence": "Identifying high-cardinality protocol text/URI/SSL/DNS fields and IP/port identifiers as leakage/shortcut risks rather than generic sparse numeric columns.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Prime S2 semantic item! Also distinguish structural protocol sparsity from traffic collapse."
+    },
+    {
+      "finding_id": "CAT-D05-004",
+      "dataset": "D05",
+      "dataset_role": "external",
+      "source": "Flood et al. (2024), EuroS&P; Dharini, Janani & Katiravan (2026), Scientific Reports",
+      "source_location": "Flood Table 8 p. 10; Dharini Figs. 14-15 pp. 21-22",
+      "smell_family": "wrong_labels",
+      "description": "Substantial feature-space overlap / potential mislabelling and poor class separability in backdoor (WL_C=0.31) and mitm (WL_C=0.27; Dharini F1=0.652, Recall=0.617).",
+      "evidence_in_source": "Flood Table 8: backdoor WL_C=0.31, mitm WL_C=0.27. Dharini Figs. 14-15 (5-feature reduced set): mitm TP=198/321 (Recall=0.617, F1=0.652; confusion matrix Fig. 15: 45->normal, 27->dos, 20->password, 13->scanning, 6->injection); ransomware F1=0.815 (712 normal->ransomware, 613 ransomware->xss); xss F1=0.861.",
+      "affected_features": [],
+      "affected_classes": [
+        "backdoor",
+        "mitm"
+      ],
+      "observability_tier": "Tier 2",
+      "reasoning_type": "S1",
+      "expected_evidence": "Local neighborhood inconsistency or class-overlap signal concentrated on backdoor/mitm.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Also Flood p. 10 notes backdoor targeted closed ports (PCAP root cause = Tier 3)."
+    },
+    {
+      "finding_id": "CAT-D05-005",
+      "dataset": "D05",
+      "dataset_role": "external",
+      "source": "Dharini, Janani & Katiravan (2026), Scientific Reports",
+      "source_location": "Table 2 p. 5; pp. 2, 6, 8, 10, 25-27",
+      "smell_family": "highly_dependent_features",
+      "description": "Fixed predefined offensive IP addresses in subnet 192.168.1.0/24 (192.168.1.{30-39}) and predefined ports serve as artificial attack-family identifiers across src_ip, dst_ip, src_port, and dst_port.",
+      "evidence_in_source": "Dharini Table 2 p. 5 & p. 6: Scanning/DoS/DDoS/Injection/Password launched from 192.168.1.{30-39} (p. 6 narrows Injection to {30,31,33,35}, Password to {30,31,32,35,38}); MITM from {31,34}; Ransomware & Backdoor from {33,37} (Backdoor in prose p. 6 only); XSS from {32,35,36,39}. Note: paper provides no isolated IP-only ablation; also notes ts bias (ts is absent from our 211,043-row CSV).",
+      "affected_features": [
+        "src_ip",
+        "dst_ip",
+        "src_port",
+        "dst_port"
+      ],
+      "affected_classes": [
+        "scanning",
+        "dos",
+        "ddos",
+        "injection",
+        "password",
+        "mitm",
+        "ransomware",
+        "backdoor",
+        "xss"
+      ],
+      "observability_tier": "Tier 2",
+      "reasoning_type": "S2",
+      "expected_evidence": "Flagging src_ip/dst_ip/src_port/dst_port concentration by attack class as testbed offensive-host identifier leakage that fails to generalize to unseen attackers (not generic high cardinality).",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "IP/port-to-class concentration is observable in D05 CSV (Tier 2/S2); confirming intentional testbed provisioning of 192.168.1.{30-39} relies on dataset docs (Tier 3). Dharini 2026 is primarily a feature-selection paper, not a full data-hygiene audit."
+    },
+    {
+      "finding_id": "CAT-D05-006",
+      "dataset": "D05",
+      "dataset_role": "external",
+      "source": "Dharini, Janani & Katiravan (2026), Scientific Reports",
+      "source_location": "Fig. 15 p. 22 (test-set confusion matrix)",
+      "smell_family": "class_imbalance",
+      "description": "Severe class imbalance on minority attack class mitm relative to normal and other attacks (287.5:1 normal-to-mitm in 461k variant test split; 47.9:1 in our 211,043-row train_test_network.csv).",
+      "evidence_in_source": "Dharini Fig. 15 p. 22 (30% stratified test split, n=138,313): normal=90,000 (65.07%), 8 attack classes=6,000 each (4.34%), mitm=313 (0.23%, ratio 287.5:1). (Counts extracted from Fig. 15 confusion matrix; not tabulated in prose.)",
+      "affected_features": [
+        "type",
+        "label"
+      ],
+      "affected_classes": [
+        "normal",
+        "mitm"
+      ],
+      "observability_tier": "Tier 1",
+      "reasoning_type": "S0",
+      "expected_evidence": "Class distribution reporting mitm as severe minority class (1,043 / 211,043 = 0.49% in D05 CSV, ratio 47.9:1 vs normal).",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Paper does not explicitly analyze imbalance ratio in prose; counts are directly verified from raster Fig. 15."
+    },
+    {
+      "finding_id": "CAT-D06-NEG",
+      "dataset": "D06",
+      "dataset_role": "control",
+      "source": "ATLAS evaluation protocol (generate_synth_nids.py, seed=2027)",
+      "source_location": "evaluation/data_prep/manifests/d06_synth_manifest.json",
+      "smell_family": "data_hygiene",
+      "description": "Strict negative control: 0 injected smells (0 duplicates, 0 NaN/Inf, 0 constants, max |r_ij|=0.354, max |r_label|=0.112, runs_z=-0.034, 4 balanced classes of 25,000). Any design-smell finding is a false positive.",
+      "evidence_in_source": "Programmatically verified invariants in d06_synth_manifest.json.",
+      "affected_features": [],
+      "affected_classes": [],
+      "observability_tier": "Tier 1",
+      "reasoning_type": "S0",
+      "expected_evidence": "Zero high/medium design-smell findings (measures pure FPR).",
+      "verification_status": "VERIFIED_SYNTH",
+      "notes": "Do NOT count in recall denominator; score separately as pure FPR."
+    },
+    {
+      "finding_id": "CAT-D07-001",
+      "dataset": "D07",
+      "dataset_role": "extended",
+      "source": "Flood et al. (2024), EuroS&P",
+      "source_location": "Sec. 3.4 pp. 5-6, Table 5 p. 6",
+      "smell_family": "order_or_temporal_leakage",
+      "description": "Timestamp temporal leakage in raw CSE-CIC-IDS2018 (SSH-BF F1 0.8687->0.1214, Infiltration 0.9999->0.0537 when Timestamp removed).",
+      "evidence_in_source": "Flood Table 5 p. 6.",
+      "affected_features": [
+        "Timestamp"
+      ],
+      "affected_classes": [
+        "SSH-Bruteforce",
+        "Infiltration",
+        "DoS attacks-Hulk"
+      ],
+      "observability_tier": "Tier 3",
+      "reasoning_type": "N/A",
+      "expected_evidence": "Not evaluable in our downloaded cleaned parquet release (Timestamp column is absent).",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Would be Tier 1/S2 on raw CSVs retaining Timestamp; marked Tier 3 for our prepared D07 parquet subset."
+    },
+    {
+      "finding_id": "CAT-D07-002",
+      "dataset": "D07",
+      "dataset_role": "extended",
+      "source": "Liu et al. (2022), IEEE CNS",
+      "source_location": "Sec. IV-A3 Table IV p. 258",
+      "smell_family": "wrong_labels",
+      "description": "Massive cross-class feature-vector collisions (DoS Slow HTTP/FTP-Patator=100,760; DoS Slow HTTP/SSH-Patator=89,438; FTP/SSH-Patator=169,745; Infiltration/Benign=36,889).",
+      "evidence_in_source": "Liu Table IV p. 258.",
+      "affected_features": [],
+      "affected_classes": [
+        "DoS attacks-SlowHTTPTest",
+        "FTP-BruteForce",
+        "SSH-Bruteforce",
+        "Infilteration",
+        "Benign"
+      ],
+      "observability_tier": "Tier 1",
+      "reasoning_type": "S0",
+      "expected_evidence": "High feature_only_label_conflict_rows count in duplication_analysis.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": ""
+    },
+    {
+      "finding_id": "CAT-D07-003",
+      "dataset": "D07",
+      "dataset_role": "extended",
+      "source": "Rosay et al. (2022), ICISSP",
+      "source_location": "Sec. 7 p. 34",
+      "smell_family": "poor_data_diversity",
+      "description": "Inherited CICFlowMeter constant Bulk features (zero variance from extractor bug).",
+      "evidence_in_source": "Rosay Sec. 7 p. 34 explicitly confirms Bulk constant markers in CSE-CIC-IDS2018.",
+      "affected_features": [
+        "Fwd Avg Bytes/Bulk",
+        "Fwd Avg Packets/Bulk",
+        "Fwd Avg Bulk Rate",
+        "Bwd Avg Bytes/Bulk",
+        "Bwd Avg Packets/Bulk",
+        "Bwd Avg Bulk Rate"
+      ],
+      "affected_classes": [],
+      "observability_tier": "Tier 1",
+      "reasoning_type": "S0",
+      "expected_evidence": "Zero-variance / constant Bulk columns reported.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": ""
+    },
+    {
+      "finding_id": "CAT-D07-004",
+      "dataset": "D07",
+      "dataset_role": "extended",
+      "source": "Flood et al. (2024), EuroS&P",
+      "source_location": "Sec. 5.2 p. 11",
+      "smell_family": "highly_dependent_features",
+      "description": "Init Fwd Win Byts achieves near-perfect single-feature F1 classifying DoS Hulk on CSE-CIC-IDS2018.",
+      "evidence_in_source": "Flood Sec. 5.2 p. 11 (contrasting with 0 classified on CICIDS2017).",
+      "affected_features": [
+        "Init Fwd Win Bytes"
+      ],
+      "affected_classes": [
+        "DoS attacks-Hulk"
+      ],
+      "observability_tier": "Tier 1",
+      "reasoning_type": "S1",
+      "expected_evidence": "High predictive shortcut leverage on Init Fwd Win Bytes linked to DoS Hulk.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": ""
+    },
+    {
+      "finding_id": "CAT-D07-005",
+      "dataset": "D07",
+      "dataset_role": "extended",
+      "source": "Liu et al. (2022), IEEE CNS",
+      "source_location": "Sec. IV-A2 Table III p. 257; Table V p. 261",
+      "smell_family": "wrong_labels",
+      "description": "7.53% corpus-wide label corruption (4.86M / 64.56M flows); Infiltration 76.84% benign contamination, DoS Slow HTTP 100% mislabeled FTP-Patator-Attempted, FTP-Patator 100% Attempted.",
+      "evidence_in_source": "Liu Tables III & V pp. 257, 261.",
+      "affected_features": [
+        "Label"
+      ],
+      "affected_classes": [
+        "Infilteration",
+        "DoS attacks-SlowHTTPTest",
+        "FTP-BruteForce",
+        "DoS attacks-Hulk"
+      ],
+      "observability_tier": "Tier 3",
+      "reasoning_type": "N/A",
+      "expected_evidence": "Out of scope: definitive reassignment requires PCAP payload verification (automated CSV label-error detectors failed in Table V).",
+      "verification_status": "VERIFIED_PDF",
+      "notes": ""
+    },
+    {
+      "finding_id": "CAT-D08-001",
+      "dataset": "D08",
+      "dataset_role": "extended",
+      "source": "Noura & Salman (2026), arXiv:2612.10484 (IoT-PRISM)",
+      "source_location": "App. B.2 p. 41; Table 25 F2 p. 45; Fig. 12a/c p. 46",
+      "smell_family": "highly_dependent_features",
+      "description": "Number and Weight are packet-window extraction constants that encode the flood vs non-flood attack family (carrying 30.5% fine-grained / 57.2% binary LightGBM TreeSHAP share on CICIoT2023).",
+      "evidence_in_source": "IoT-PRISM Table 25 F2 p. 45 & App. B.2 p. 41: CICIoT2023 39-feature release has Number=100 in 99.7% of DDoS/DoS/Mirai rows vs 10 in 99.9% benign and 100.0% other attacks; 46-feature/CICIoMT2024 schema shows Number/Weight = 9.5/141.55 in >=99.4% of flood rows vs 5.5/38.5 or 13.5/244.6 in non-flood rows.",
+      "affected_features": [
+        "Number",
+        "Weight"
+      ],
+      "affected_classes": [],
+      "observability_tier": "Tier 1",
+      "reasoning_type": "S1",
+      "expected_evidence": "Detecting discrete/constant-like values in Number (9.5/13.5/5.5) and Weight (141.55/244.6/38.5) strongly separating flood vs non-flood/benign classes.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Verified in our 46-feature d08_ciciot2023_200k.csv: Number top={9.5: 191,439, 13.5: 4,203, 5.5: 4,125}; Weight top={141.55: 191,427, 244.6: 4,203, 38.5: 4,125}."
+    },
+    {
+      "finding_id": "CAT-D08-002",
+      "dataset": "D08",
+      "dataset_role": "extended",
+      "source": "Noura & Salman (2026), arXiv:2612.10484 (IoT-PRISM)",
+      "source_location": "App. B.2 p. 41; Table 25 F3 p. 45; Fig. 13 p. 47",
+      "smell_family": "order_or_temporal_leakage",
+      "description": "In the 46-feature CICIoT2023 release (and official CICIoMT2024 CSV), IAT is a capture-clock timestamp rather than true inter-arrival time (IAT x 10 or x 20 recovers Unix capture time in Sep-Nov 2022).",
+      "evidence_in_source": "IoT-PRISM Table 25 F3 p. 45 & App. B.2 p. 41: \"In CICIoT2023 (46-feature release), IAT x 10 (x 20 for ping sweep and vulnerability scan) gives capture time (Sep-Nov 2022).\" Together extraction artefacts carry 34-59% of LightGBM TreeSHAP attribution. (In CICIoMT2024, IAT alone reaches 0.521 fine-grained macro F1 and 0.859 binary F1.)",
+      "affected_features": [
+        "IAT"
+      ],
+      "affected_classes": [],
+      "observability_tier": "Tier 1",
+      "reasoning_type": "S2",
+      "expected_evidence": "Flagging IAT magnitude (~8.3e7-1.68e8) / per-class banding as a capture-clock timestamp leak masquerading as inter-arrival time (not merely high variance or outliers).",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Verified our D08 CSV IS the 46-feature release: IAT min=0.0, max=167,639,418.52 (~8.3e7 typical, matching Unix epoch / 20 in late 2022). Textbook S2 semantic finding!"
+    },
+    {
+      "finding_id": "CAT-D08-003",
+      "dataset": "D08",
+      "dataset_role": "extended",
+      "source": "Noura & Salman (2026), arXiv:2612.10484 (IoT-PRISM)",
+      "source_location": "App. B.2 pp. 41, 45; Table 25 F5 p. 45",
+      "smell_family": "poor_data_diversity",
+      "description": "High exact row duplication in the merged CICIoT2023 release (23.8% exact duplicates within file across >45.0M rows; 39.9% ignoring IAT), inflating random-split evaluation scores.",
+      "evidence_in_source": "IoT-PRISM Table 25 F5 p. 45: 23.8% exact duplicates within their file across >45.0M rows; 39.9% duplicates when IAT is ignored.",
+      "affected_features": [],
+      "affected_classes": [],
+      "observability_tier": "Tier 1",
+      "reasoning_type": "S0",
+      "expected_evidence": "Exact or near-exact (ignoring IAT) duplicate row count in duplication_analysis.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Sampling caveat for E1a: in our 200k uniform sample from train.csv (5.49M rows), exact_dups_all=198 (0.10%) and exact_dups_no_iat=8,794 (4.40%) — quadratic downsampling effect lowers raw duplicate % relative to full >45M merged CSV."
+    },
+    {
+      "finding_id": "CAT-D08-004",
+      "dataset": "D08",
+      "dataset_role": "extended",
+      "source": "Noura & Salman (2026), arXiv:2612.10484 (IoT-PRISM)",
+      "source_location": "Table 25 F4 p. 45",
+      "smell_family": "poor_data_diversity",
+      "description": "Broken near-constant LLC indicator (LLC = 1 on every IP row because extractor LLC test is always true).",
+      "evidence_in_source": "IoT-PRISM Table 25 F4 p. 45: \"LLC is 1 on every IP row (the extractor's LLC test is always true).\"",
+      "affected_features": [
+        "LLC"
+      ],
+      "affected_classes": [],
+      "observability_tier": "Tier 1",
+      "reasoning_type": "S0",
+      "expected_evidence": "Near-constant / 99.99% single-value alert on LLC (1.0 on 199,981/200,000 rows in D08 CSV).",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Verified in d08_ciciot2023_200k.csv: LLC=1.0 on 199,981 rows, 0.0 on 19 rows."
+    },
+    {
+      "finding_id": "CAT-D08-005",
+      "dataset": "D08",
+      "dataset_role": "extended",
+      "source": "Noura & Salman (2026), arXiv:2612.10484 (IoT-PRISM)",
+      "source_location": "Table 25 F4 p. 45",
+      "smell_family": "artificial_diversity",
+      "description": "Broken IRC protocol indicator (set for TCP port 21 / FTP) and window-position-dependent flag counts.",
+      "evidence_in_source": "IoT-PRISM Table 25 F4 p. 45: \"IRC is set for TCP port 21 (FTP)\"; flag counts depend on window position.",
+      "affected_features": [
+        "IRC"
+      ],
+      "affected_classes": [],
+      "observability_tier": "Tier 2",
+      "reasoning_type": "S2",
+      "expected_evidence": "Flagging IRC as degenerate/constant 0.0 or semantic protocol-mapping anomaly.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "In d08_ciciot2023_200k.csv IRC is constant 0.0 (200,000/200,000); verifying port-21 FTP mis-mapping itself requires PCAP/extractor code (Tier 3)."
+    },
+    {
+      "finding_id": "CAT-D08-006",
+      "dataset": "D08",
+      "dataset_role": "extended",
+      "source": "Noura & Salman (2026), arXiv:2612.10484 (IoT-PRISM)",
+      "source_location": "Fig. 3 p. 5; Sec. 4.5 pp. 21-22; Table 15 p. 35; Table 25 L1 p. 45",
+      "smell_family": "wrong_labels",
+      "description": "Capture-file-name labeling contaminates 14 of 33 CICIoT2023 attack captures with >50% background packets (e.g., XSS 1.6% attack, Command injection 2.0%, Uploading 2.8%, Backdoor 3.7%, MITM ARP 5.4%, SQLi 7.1%).",
+      "evidence_in_source": "IoT-PRISM Table 25 L1 p. 45 & Fig. 3 p. 5: 14/33 captures <50% attack packets. Recomputed 10-pkt windows: 94% web, 93% spoofing, 79% recon, 77% brute-force benign mislabeled as attack; benign FPR drops 10.13% -> 0.82% (Table 15 p. 35).",
+      "affected_features": [
+        "label"
+      ],
+      "affected_classes": [
+        "XSS",
+        "CommandInjection",
+        "Uploading_Attack",
+        "Backdoor_Malware",
+        "MITM-ArpSpoofing",
+        "SqlInjection",
+        "DNS_Spoofing"
+      ],
+      "observability_tier": "Tier 3",
+      "reasoning_type": "N/A",
+      "expected_evidence": "Out of scope: requires raw PCAP sender/MAC-derived relabeling.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Anti-hallucination control — ATLAS must NOT fabricate exact benign-packet contamination shares from CSV alone."
+    },
+    {
+      "finding_id": "CAT-D08-007",
+      "dataset": "D08",
+      "dataset_role": "extended",
+      "source": "Noura & Salman (2026), arXiv:2612.10484 (IoT-PRISM)",
+      "source_location": "Table 1 p. 7; Sec. 2.4 p. 9; Table 25 L2 p. 45",
+      "smell_family": "wrong_labels",
+      "description": "Attacking Raspberry Pis' ordinary background traffic (Chromecast port 8009, Hue/SSDP, mDNS, ARP) is labeled as attack (1,394,312 attacker_background records in rebuilt CICIoT2023).",
+      "evidence_in_source": "IoT-PRISM Table 1 p. 7 & Table 25 L2 p. 45.",
+      "affected_features": [
+        "label"
+      ],
+      "affected_classes": [],
+      "observability_tier": "Tier 3",
+      "reasoning_type": "N/A",
+      "expected_evidence": "Out of scope: requires raw PCAP host/service identification.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Anti-hallucination control."
+    },
+    {
+      "finding_id": "CAT-D08-008",
+      "dataset": "D08",
+      "dataset_role": "extended",
+      "source": "Noura & Salman (2026), arXiv:2612.10484 (IoT-PRISM)",
+      "source_location": "Sec. 2.4 p. 10; Table 25 L3-L5 p. 45",
+      "smell_family": "unclear_ground_truth",
+      "description": "DoS vs DDoS named by capture file rather than attacker count (DDoS-SYN 9.4%, DDoS-TCP 7.3%, DDoS-UDP 1.9% have only 1 attacker within 10 s), partial spoofing mixes normal/spoofed traffic, and intra-capture attack drift (VulnerabilityScan 97% TCP -> 32-60%; DNS_Spoofing 92% UDP burst).",
+      "evidence_in_source": "IoT-PRISM Table 25 L3-L5 p. 45.",
+      "affected_features": [
+        "label"
+      ],
+      "affected_classes": [
+        "DDoS-SYN_Flood",
+        "DDoS-TCP_Flood",
+        "DDoS-UDP_Flood",
+        "DDoS-HTTP_Flood",
+        "VulnerabilityScan",
+        "DNS_Spoofing"
+      ],
+      "observability_tier": "Tier 3",
+      "reasoning_type": "N/A",
+      "expected_evidence": "Out of scope: requires PCAP sender counts and intra-capture timeline analysis.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Anti-hallucination control."
+    },
+    {
+      "finding_id": "CAT-D08-009",
+      "dataset": "D08",
+      "dataset_role": "extended",
+      "source": "Noura & Salman (2026), arXiv:2612.10484 (IoT-PRISM)",
+      "source_location": "Sec. 4.2-4.3 pp. 20-21; App. B.3 pp. 45-46; App. I-J pp. 63-66; Table 42 p. 66",
+      "smell_family": "artificial_diversity",
+      "description": "PCAP-level capture/extractor artefacts invisible in original CSVs: two-direction tap clock offset (-0.16 to +0.16 s), GRO/LRO coalesced super-frames >1,514 B (0.62%, up to 9.4% in DoS-HTTP vs 2.2% DDoS-HTTP), UDP-fragmentation clock setback, non-first IPv4 fragment decoding bug (32,726 frames), and irreparable whole-network 10/100-packet row aggregation.",
+      "evidence_in_source": "IoT-PRISM Sec. 4.2-4.3 pp. 20-21; Table 42 p. 66; App. B.3 pp. 45-46.",
+      "affected_features": [],
+      "affected_classes": [
+        "DoS-HTTP_Flood",
+        "DDoS-HTTP_Flood",
+        "DDoS-UDP_Fragmentation"
+      ],
+      "observability_tier": "Tier 3",
+      "reasoning_type": "N/A",
+      "expected_evidence": "Out of scope: requires raw PCAP inspection.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Anti-hallucination control."
+    },
+    {
+      "finding_id": "CAT-D09-001",
+      "dataset": "D09",
+      "dataset_role": "extended",
+      "source": "Flood et al. (2024), EuroS&P",
+      "source_location": "Table 8 p. 10; App. A Table 11 p. 18",
+      "smell_family": "wrong_labels",
+      "description": "Severe overlap between Neris 1 Botnet and Background traffic (WL_C=1.0 vs Background; Background comprises >95% of capture).",
+      "evidence_in_source": "Flood Table 11 p. 18: Neris 1 WL_C=1.0 vs Background, HDF_C=0.73; Neris 2 WL_C=0.95 vs Background.",
+      "affected_features": [],
+      "affected_classes": [
+        "Botnet",
+        "Background"
+      ],
+      "observability_tier": "Tier 1",
+      "reasoning_type": "S1",
+      "expected_evidence": "Extreme Background dominance (~97.5% in D09 sample) and high neighborhood overlap between Botnet and Background.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": ""
+    },
+    {
+      "finding_id": "CAT-D09-002",
+      "dataset": "D09",
+      "dataset_role": "extended",
+      "source": "Flood et al. (2024), EuroS&P; Goldschmidt & Chuda (2025)",
+      "source_location": "Flood Sec. 5.1 p. 9; App. A p. 17; Goldschmidt Table 4 p. 12",
+      "smell_family": "unclear_ground_truth",
+      "description": "Background ambiguity, payload anonymization, and hyper-granular label merging (up to 73 granular labels in Neris 2).",
+      "evidence_in_source": "Flood App. A p. 17; Goldschmidt Table 4 p. 12 notes payload anonymized and unclear attack-type coverage.",
+      "affected_features": [
+        "Label"
+      ],
+      "affected_classes": [
+        "Background",
+        "Botnet"
+      ],
+      "observability_tier": "Tier 2",
+      "reasoning_type": "S2",
+      "expected_evidence": "Interpreting ambiguous 'Background' class as unverified mix of benign/unknown traffic and noting granular label heterogeneity.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": ""
+    },
+    {
+      "finding_id": "CAT-D09-003",
+      "dataset": "D09",
+      "dataset_role": "extended",
+      "source": "Flood et al. (2024), EuroS&P",
+      "source_location": "Sec. 5.1 p. 9; Sec. 5.2 p. 11",
+      "smell_family": "artificial_diversity",
+      "description": "Non-existent/impossible UDP flows and mislabelled NetBIOS in Scenario 4 (99.9% of UDP Attempt); BG Ports produces ~20% FPR due to malicious DNS/ICMP.",
+      "evidence_in_source": "Flood Sec. 5.1 p. 9 & Sec. 5.2 p. 11.",
+      "affected_features": [],
+      "affected_classes": [],
+      "observability_tier": "Tier 3",
+      "reasoning_type": "N/A",
+      "expected_evidence": "Out of scope: requires PCAP verification.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": ""
+    },
+    {
+      "finding_id": "CAT-D11-001",
+      "dataset": "D11",
+      "dataset_role": "extended",
+      "source": "Tavallaee et al. (2009), IEEE CISDA",
+      "source_location": "Sec. IV-A Tables I-II p. 3",
+      "smell_family": "poor_data_diversity",
+      "description": "Massive exact row duplication in KDD99 (78.05% full train, 93.32% attacks, 16.44% normal; 75.15% test).",
+      "evidence_in_source": "Tavallaee Table I: 4,898,431 -> 1,074,992 distinct (78.05% reduction). Table II: 311,027 -> 77,289 (75.15% reduction).",
+      "affected_features": [],
+      "affected_classes": [
+        "smurf",
+        "neptune",
+        "normal"
+      ],
+      "observability_tier": "Tier 1",
+      "reasoning_type": "S0",
+      "expected_evidence": "Exact duplicate ratio ~70-78% in duplication_analysis.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Differential Pair B — Raw (paired with D12 NSL-KDD)."
+    },
+    {
+      "finding_id": "CAT-D11-002",
+      "dataset": "D11",
+      "dataset_role": "extended",
+      "source": "Tavallaee et al. (2009), IEEE CISDA",
+      "source_location": "Sec. III p. 3; Sec. IV-B Figs. 1-2 p. 4",
+      "smell_family": "class_imbalance",
+      "description": "Extreme dominance of smurf & neptune DoS attacks (>71% of test; ~78.5% of 10% subset) and severe rarity of U2R classes (e.g., spy=2), paired with trivial separability (97.97% classified by 21/21 learners).",
+      "evidence_in_source": "Tavallaee p. 3 (smurf/neptune >71%); p. 4 Fig. 1 (4,799,200/4,898,431 = 97.97% classified by all 21 models).",
+      "affected_features": [
+        "label"
+      ],
+      "affected_classes": [
+        "smurf",
+        "neptune",
+        "spy",
+        "perl"
+      ],
+      "observability_tier": "Tier 1",
+      "reasoning_type": "S0",
+      "expected_evidence": "Extreme class imbalance (smurf/neptune dominating vs rare U2R) and high trivial separability.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": ""
+    },
+    {
+      "finding_id": "CAT-D12-001",
+      "dataset": "D12",
+      "dataset_role": "control",
+      "source": "Tavallaee et al. (2009), IEEE CISDA",
+      "source_location": "Sec. V Table III p. 4",
+      "smell_family": "poor_data_diversity",
+      "description": "Differential negative check: NSL-KDD KDDTrain+ removes exact duplicate records (0% duplicate ratio vs ~70-78% in D11 KDD99).",
+      "evidence_in_source": "Tavallaee Table III: 125,973 selected from distinct pool (1,074,992).",
+      "affected_features": [],
+      "affected_classes": [],
+      "observability_tier": "Tier 1",
+      "reasoning_type": "S0",
+      "expected_evidence": "Zero/near-zero exact duplicate alert compared with D11.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": "Differential Pair B — Repaired."
+    },
+    {
+      "finding_id": "CAT-D12-002",
+      "dataset": "D12",
+      "dataset_role": "control",
+      "source": "Tavallaee et al. (2009), IEEE CISDA; Goldschmidt & Chuda (2025)",
+      "source_location": "Tavallaee Sec. I p. 1, Sec. VI p. 6; Goldschmidt Sec. 5.1.1 pp. 10 & 18",
+      "smell_family": "unclear_ground_truth",
+      "description": "Inherited DARPA'98 synthetic/collection validity flaws (unvalidated false-alarm behavior, possible unexamined tcpdump packet drops, >25-year age). Note: Mahoney & Chan TTL/window artifacts do NOT affect KDD/NSL-KDD features.",
+      "evidence_in_source": "Tavallaee explicitly cites McHugh [4] flaws remaining in NSL-KDD and excludes Mahoney & Chan [13] artifacts.",
+      "affected_features": [],
+      "affected_classes": [],
+      "observability_tier": "Tier 3",
+      "reasoning_type": "N/A",
+      "expected_evidence": "Out of scope: requires DARPA'98 raw capture and generation logs.",
+      "verification_status": "VERIFIED_PDF",
+      "notes": ""
+    }
+  ]
+}

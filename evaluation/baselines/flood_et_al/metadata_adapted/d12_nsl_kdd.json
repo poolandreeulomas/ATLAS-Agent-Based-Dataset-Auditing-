@@ -1,0 +1,9 @@
+{
+  "_comment": "Adapted for D12 (NSL-KDD KDDTrain+ with headers). Drops difficulty score; no dst_port column (PortTest not applicable).",
+  "drop_fields": ["difficulty"],
+  "unique_fields": ["protocol_type", "service", "flag"],
+  "label_field": "label",
+  "benign_label": "normal",
+  "dst_port": null,
+  "ignore_ports": []
+}

@@ -1,0 +1,9 @@
+{
+  "_comment": "Adapted from upstream metadata/bot/metadata.json for prepared d04_bot_iot_200k.csv (D04). Drops extra MAC/OUI/country columns present in full 74-file BoT-IoT release.",
+  "drop_fields": ["pkSeqID", "stime", "saddr", "daddr", "ltime", "sport", "dport", "subcategory", "attack", "smac", "dmac", "soui", "doui", "sco", "dco"],
+  "unique_fields": ["flgs", "proto", "state"],
+  "label_field": "category",
+  "benign_label": "Normal",
+  "dst_port": "dport",
+  "ignore_ports": [53, 111, 0, 179, 520, -1]
+}

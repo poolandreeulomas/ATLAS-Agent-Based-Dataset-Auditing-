@@ -14,11 +14,11 @@ Outputs:
   1. Anonymized CSV (default: `data/anonymized/<alias>.csv`, gitignored via `data/**/*.csv`).
   2. Neutral ATLAS `DatasetConfig` JSON (default: `evaluation/configs/l0_<alias>_config.json`)
      containing ZERO original dataset, column, or label names.
-  3. Reversible codebook JSON (default: `evaluation/datasets/codebooks/l0_<alias>_codebook.json`)
+  3. Reversible codebook JSON (default: `evaluation/data_prep/codebooks/l0_<alias>_codebook.json`)
      for post-hoc E1a/E1b matching. NEVER pass the codebook to ATLAS during an L0 run.
 
 Usage (from nids-smell-audit/):
-    python evaluation/datasets/anonymize_l0.py \\
+    python evaluation/data_prep/anonymize_l0.py \\
         --csv data/cic_ids_2017/Wednesday-workingHours.pcap_ISCX.csv \\
         --config-name cic_ids_2017 \\
         --alias P02
@@ -39,6 +39,14 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 EVAL_ROOT = HERE.parent
 REPO_ROOT = EVAL_ROOT.parent
+
+
+def _rel_path(path: Path) -> str:
+    resolved = path.resolve()
+    try:
+        return resolved.relative_to(REPO_ROOT).as_posix()
+    except ValueError:
+        return resolved.as_posix()
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
@@ -222,7 +230,7 @@ def main() -> int:
         "--out-codebook",
         type=Path,
         default=None,
-        help="Output reversible codebook JSON (default: evaluation/datasets/codebooks/l0_<alias>_codebook.json)",
+        help="Output reversible codebook JSON (default: evaluation/data_prep/codebooks/l0_<alias>_codebook.json)",
     )
     parser.add_argument(
         "--shuffle-columns",
@@ -391,14 +399,14 @@ def main() -> int:
         "shuffle_columns": args.shuffle_columns,
         "seed": args.seed,
         "source": {
-            "csv_path": str(args.csv.resolve()),
+            "csv_path": _rel_path(args.csv),
             "csv_sha256": _file_sha256(args.csv),
             "config_name": cfg.dataset_name,
         },
         "output": {
-            "csv_path": str(out_csv.resolve()),
+            "csv_path": _rel_path(out_csv),
             "csv_sha256": _file_sha256(out_csv),
-            "config_path": str(out_config.resolve()),
+            "config_path": _rel_path(out_config),
         },
         "invariance_checks": invariance,
         "transformations": {

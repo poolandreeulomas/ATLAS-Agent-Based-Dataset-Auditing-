@@ -1,0 +1,16 @@
+{
+  "dataset_name": "ctu_13_neris1",
+  "label_column": "Label_coarse",
+  "normal_labels": ["Normal", "Background"],
+  "attack_labels": ["Botnet"],
+  "attack_label_mode": "explicit_attack_labels",
+  "ignored_columns": ["Label"],
+  "auxiliary_stratification_columns": ["Label"],
+  "non_numeric_policy": "encode_metadata",
+  "strip_column_names": true,
+  "delimiter": ",",
+  "dataset_display_name": "CTU-13 Scenario 1 (Neris, 200k stratified)",
+  "dataset_description": "Stratified 200,000-row sample of CTU-13 Scenario 1 (Neris) Argus bidirectional flows with Background, Normal, and Botnet traffic.",
+  "traffic_domain": "botnet network traffic",
+  "label_description": "Coarse label 'Label_coarse' (Normal/Background vs Botnet) with original fine-grained 'Label' retained as auxiliary column."
+}

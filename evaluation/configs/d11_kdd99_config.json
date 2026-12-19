@@ -1,0 +1,16 @@
+{
+  "dataset_name": "kdd99_10pct",
+  "label_column": "label",
+  "normal_labels": ["normal"],
+  "attack_labels": [],
+  "attack_label_mode": "non_normal",
+  "ignored_columns": [],
+  "auxiliary_stratification_columns": [],
+  "non_numeric_policy": "encode_metadata",
+  "strip_column_names": true,
+  "delimiter": ",",
+  "dataset_display_name": "KDD Cup '99 (10% subset)",
+  "dataset_description": "Full kddcup.data_10_percent (494,021 rows) with official feature headers from kddcup.names (Differential Pair B — raw).",
+  "traffic_domain": "network intrusion benchmark traffic",
+  "label_description": "Multi-class labels: 'normal' for benign traffic and attack type names."
+}

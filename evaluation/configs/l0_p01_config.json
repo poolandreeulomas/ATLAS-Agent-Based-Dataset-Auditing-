@@ -1,0 +1,25 @@
+{
+  "dataset_name": "anon_p01",
+  "label_column": "target",
+  "normal_labels": [
+    "class_0"
+  ],
+  "attack_labels": [
+    "class_1"
+  ],
+  "attack_label_mode": "explicit_attack_labels",
+  "ignored_columns": [
+    "ign_01",
+    "aux_01"
+  ],
+  "auxiliary_stratification_columns": [
+    "aux_01"
+  ],
+  "non_numeric_policy": "encode_metadata",
+  "strip_column_names": true,
+  "delimiter": ",",
+  "dataset_display_name": "Dataset P01",
+  "dataset_description": "Anonymized tabular network-flow partition (P01) with generic feature and class identifiers for sensitivity analysis.",
+  "traffic_domain": "network traffic",
+  "label_description": "Anonymized labels: ['class_0'] for baseline records and ['class_1'] for non-baseline records."
+}

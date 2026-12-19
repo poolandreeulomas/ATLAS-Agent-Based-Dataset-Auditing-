@@ -1,0 +1,15 @@
+{
+  "_comment": "Frozen shared configuration for all E2 ablation scripts (and E1/E6 reference runs). Edit once and version before launching the evaluation campaign so every variant runs under identical settings regardless of .env changes.",
+  "schema_version": "1.0",
+  "model": "gpt-6-luna",
+  "temperature": 0.0,
+  "selection_budget": 3,
+  "max_worker_steps": 10,
+  "max_worker_retries": 1,
+  "max_tasks_per_hypothesis": 4,
+  "allow_critic_early_stop": false,
+  "disable_neighborhood": false,
+  "planning_model": null,
+  "worker_model": null,
+  "synthesis_model": null
+}

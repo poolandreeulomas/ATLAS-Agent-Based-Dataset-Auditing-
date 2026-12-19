@@ -87,6 +87,7 @@ Required fields per catalogue entry:
 | `affected_classes` | Relevant labels or traffic classes, if specified |
 | `affected_subset` | Relevant flows, time period, protocol, or subset, if specified |
 | `observability_tier` | `Tier 1`, `Tier 2`, or `Tier 3` (assigned pre-run) |
+| `reasoning_type` | `S0` (statistical/hygiene), `S1` (multi-class/subgroup), or `S2` (semantic/domain/synthesis) — assigned pre-run |
 | `expected_evidence` | What tabular evidence constitutes a convincing recovery |
 | `verification_status` | `verified` (citation + metric checked) or `pending_verification` |
 | `notes` | Scope limitations, ambiguity, or interpretation notes |
@@ -100,6 +101,14 @@ Classify each catalogue entry before executing ATLAS:
 - **Tier 3 — Not observable (out of scope):** Requires unavailable information (e.g., PCAP payloads, packet-level capture/order, external ground truth, or train/test leakage outside the supplied file).
 
 **Scoring rule:** Report Tier 1 and Tier 2 separately. Report Tier 3 transparently (including whether ATLAS properly refrains from hallucinating them without PCAPs), and **exclude Tier 3** from the recoverable denominator. If a finding is only partially observable, document the observable component rather than scoring the full finding as Tier 1.
+
+#### Reasoning-Complexity Classification (Pre-Run — Core Hypothesis Axis)
+
+Orthogonal to observability (what data is available), classify every evaluable (`Tier 1`/`Tier 2`) catalogue entry by the **kind of reasoning required to detect and correctly interpret it**:
+
+- **`S0` — Statistical / Hygiene:** Detectable directly by a fixed, global, thresholded rule on tabular data (e.g., `NaN`/`Inf`, duplicate headers, exact duplicates, constant columns, global class imbalance, strong binary univariate shortcuts). *Expected baseline outcome:* `E3b` (fixed script) should recover most `S0` items at \$0 and lower latency than ATLAS.
+- **`S1` — Multi-class / Subgroup:** Requires conditioning on a specific attack class, stratum, or feature interaction rather than a global binary Benign-vs-Attack summary (e.g., `Generic` ≈ 98% `dns`/`udp`, `Heartbleed` locked to port 444, DoS backward packet-size collapse, `Exploits`/`Fuzzers` overlap with `Normal`). *Expected baseline outcome:* `E3a` (per-class heuristics) catches selected signals; `E3b` misses or blurs them; ATLAS should close the gap via targeted follow-up and stratification.
+- **`S2` — Semantic / Domain / Synthesis:** Requires understanding what a feature *represents*, distinguishing a real artifact from legitimate protocol behavior, or consolidating multiple correlated signals into one coherent root-cause finding (e.g., `seq` as an internal Argus counter, `dns_query`/IPs as identifier leakage, protocol sparsity vs. *traffic collapse*, grouping `sttl`/`dttl`/`ct_state_ttl`/`proto` into one TTL/testbed shortcut). *Expected baseline outcome:* both `E3a` and `E3b` systematically miss or misclassify `S2` items; this is the **primary axis where ATLAS's semantic/cognitive layer must demonstrate empirical value**.
 
 ### 2.4 Experimental Coverage (Winter 2027 Core)
 
@@ -169,7 +178,8 @@ Assign every finding (especially unmatched findings) to one of **6 mutually excl
 Report counts and denominators alongside every percentage:
 - **Strict literature recovery:** `Exact / Evaluable (Tier 1 + Tier 2)` (also reported separately for `Tier 1` and `Tier 2`).
 - **Broad recovery:** `(Exact + Partial) / Evaluable` (always secondary, never replacing strict recovery).
-- **Stratified recovery:** Broken down by dataset role (`dev` vs. `external`), individual dataset, and smell family.
+- **Stratified recovery:** Broken down by dataset role (`dev` vs. `external`), individual dataset, smell family, and **`reasoning_type` (`S0` / `S1` / `S2`)**.
+- **Signal consolidation & noise ratio (vs. E3b):** Raw alert count and cross-metric redundancy rate of `E3b` compared with consolidated finding count and validated precision (`E1b`) of ATLAS.
 - **Miss rate** and **Related observations** (reported separately).
 - **Differential sensitivity (`D02` vs. `D03`):** Fraction of repaired `D02` artifacts that stop firing on `D03` while persistent testbed shortcuts remain detected.
 - **Pure false-positive rate (`D06`):** Number of design-smell findings reported on `Clean-Synth-NIDS` (0 injected smells).
@@ -259,9 +269,18 @@ Report paired absolute and relative differences. Do not over-generalize A1 to "a
 
 **Priority:** Critical.
 
-### 4.1 Research Question
+### 4.1 Research Question and Hypothesis-Driven Baseline Design
 
-**RQ3 (Comparative value):** What does ATLAS's adaptive, hypothesis-driven investigation add compared with (a) existing statistical/heuristic NIDS auditing methods and (b) a fixed deterministic execution of its own tools?
+**RQ3 (Comparative value):** Where do fixed external heuristics (`E3a`) and a fixed deterministic tool script (`E3b`) already suffice, and where does ATLAS's adaptive, semantic, hypothesis-driven investigation empirically close their blind spots?
+
+Good baselines are chosen **knowing their theoretical strengths and blind spots in advance**; the evaluation then tests empirically whether those expectations hold:
+
+| Baseline | What it represents | Expected strength | Expected limitation (tested empirically) |
+|---|---|---|---|
+| **E3a: Flood et al. (EuroS&P 2024)** | Published NIDS auditing SOTA (per-class heuristics) | Per-attack-class tests (`CosineTest`, `PortTest`, `NearestNeighboursTest`, `SingleFeatureEfficacyTest`) that `E3b` lacks — partially covers **`S1`** | Drops duplicates on load; no `NaN`/`Inf`/header/constant/redundancy checks; raw scores with no built-in cutoffs; zero semantic/synthesis layer (**`S2`**) |
+| **E3b: Fixed deterministic pipeline** | Same 13 ATLAS tools + raw hygiene at \$0 (0 LLM calls) | Fast, deterministic, cheap; expected to match/rival ATLAS on **`S0`** | Alert fatigue / cross-metric redundancy; binary-only blind spot on many **`S1`** items; no semantic interpretation, contextual filtering, or root-cause synthesis (**`S2`**) |
+
+> **Core empirical prediction:** If our framing is valid, `E3b ≈ ATLAS` on `S0`, `E3a`/`ATLAS` pull ahead on distinct parts of `S1`, and **ATLAS clearly leads both `E3a` and `E3b` on `S2` and on signal-to-noise (consolidated, valid findings vs. raw alert volume)**. If ATLAS fails to beat `E3b` on `S1`/`S2` or produces similar noise, that negative result must be reported honestly.
 
 ### 4.2 E3a — External Baseline: Flood et al. (EuroS&P 2024)
 
@@ -281,9 +300,13 @@ To directly answer *"Why not just run your own statistical tools as a script wit
 
 ### 4.4 Per-Finding Comparison Format
 
-| Reference ID | E3a: Flood et al. | E3b: Fixed Pipeline | ATLAS | Comparative outcome |
-|---|---|---|---|---|
-| `CAT-...` | Detected / Not detected / N/A | Detected / Not detected / N/A | Exact / Partial / Related / Miss / N/A | e.g., `ATLAS only`, `All`, `Fixed+ATLAS`, `Flood only`, `Neither` |
+| Reference ID | `reasoning_type` | E3a: Flood et al. | E3b: Fixed Pipeline | ATLAS | Comparative outcome |
+|---|---|---|---|---|---|
+| `CAT-...` | `S0` / `S1` / `S2` | Detected / Not detected / N/A | Detected / Not detected / N/A | Exact / Partial / Related / Miss / N/A | e.g., `ATLAS only`, `All`, `Fixed+ATLAS`, `Flood only`, `Neither` |
+
+Accompany this table with:
+1. A **stratified summary by `reasoning_type` (`S0` / `S1` / `S2`)** comparing `E3a`, `E3b`, and `ATLAS`.
+2. A **consolidation / signal-to-noise table** comparing raw alert count, duplicate/symptom-overlap alerts, and valid finding ratio (`E3b` vs. `ATLAS`).
 
 Avoid collapsing methods with different output semantics or coverage into a single uncontextualized F1 score.
 
@@ -358,6 +381,7 @@ Compare:
 
 - **Target partition:** `D02` (`CICIDS2017` Wednesday raw — one of the most heavily memorized NIDS datasets in LLM pretraining), running **3 `L0` executions** paired against the **3 `L1` executions** already in E1 (**3 new LLM runs**). *(Optionally repeat on `D01` if time allows.)*
 - **Controls:** Keep prompts, tools, model, and budgets identical.
+- **Link to `reasoning_type` (`S0` vs. `S2`):** Stratify `L0` vs. `L1` recovery by `reasoning_type`. If performance stays stable on `S0` (pure statistics) while dropping on `S2` (semantic interpretation) when names/labels are stripped, this provides direct empirical evidence that ATLAS actually leverages semantic comprehension rather than only statistical thresholds (while simultaneously quantifying sensitivity to recognizable identifiers).
 - **Interpretation:** Frame strictly as a **sensitivity analysis to semantic identifiers**, **not** a definitive proof that the model cannot recognize the dataset from feature values or distributions.
 
 ---
@@ -562,7 +586,7 @@ Before registering the abstract or submitting (verify against the official SIGME
 
 1. **Recovery across dev & unseen benchmarks (E1a):** Catalogue, observability tiers, strict/broad recovery, `D02` vs. `D03` differential sensitivity, `D06` FPR, and `L0` vs. `L1` sensitivity (E6).
 2. **Credibility & independent validation (E1b):** 6-dimension validation scores, precision, unsupported/incorrect rates, unmatched findings (including candidate novel discoveries), and inter-annotator agreement.
-3. **Comparative value (E3):** Per-finding comparison against Flood et al. (E3a) and the fixed deterministic pipeline (E3b) — what adaptive investigation uniquely buys.
+3. **Comparative value (E3):** `S0` / `S1` / `S2` stratified comparison against Flood et al. (E3a) and the fixed deterministic pipeline (E3b), plus consolidation/signal-to-noise ratio — showing empirically where \$0 scripts suffice and where semantic/adaptive investigation uniquely pays off.
 4. **Architectural contribution (E2):** Paired results for `A1` (ReAct), `A2` (sequential), `A3` (no critic), and `A4` (1 round vs. 3).
 5. **Models & systems trade-offs (E4 & E5):** 3-model Pareto curves, parallel speedup, round diminishing returns, component latency breakdown, and scaling across datasets.
 6. **Boundaries & failure modes:** Tier 3 limits, stochasticity, unrecovered misses, and cases where a fixed script suffices.

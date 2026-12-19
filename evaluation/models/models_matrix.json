@@ -1,0 +1,122 @@
+{
+  "_comment": "E4 Model Comparison Matrix — two clean axes: (1) cross_provider (M1 proprietary low-cost, M2 frontier alternative provider, M3 open-weight e.g. Kimi/Qwen) and (2) openai_capability (O1 gpt-5.4-mini -> O2 gpt-6-luna -> O3 gpt-6.1-sol). Note: openai_response.py omits temperature for gpt-6* (reasoning-default) while sending temperature=0.0 for gpt-5.4-mini.",
+  "schema_version": "1.0",
+  "anchor_datasets": ["D01"],
+  "seeds": ["s1", "s2", "s3"],
+  "models": {
+    "M1": {
+      "experiment_group": "cross_provider",
+      "role": "Proprietary low-cost primary model (default E1/E2 harness model)",
+      "capability_tier": "mid",
+      "family": "OpenAI",
+      "provider_mode": "openai_responses",
+      "model_id": "gpt-6-luna",
+      "base_url": null,
+      "api_key_env": "OPENAI_API_KEY",
+      "reused_from_e1": true,
+      "max_retries": 2,
+      "timeout_s": 180,
+      "pricing_usd_per_1m": {
+        "input": null,
+        "cached_input": null,
+        "output": null
+      },
+      "notes": "Verify and fill exact unit pricing before computing E4 Pareto cost plots."
+    },
+    "M2": {
+      "experiment_group": "cross_provider",
+      "role": "Frontier proprietary model from a different provider (e.g., Google Gemini / Anthropic Claude)",
+      "capability_tier": "frontier",
+      "family": "REPLACE_ME (e.g., Google Gemini / Anthropic Claude)",
+      "provider_mode": "openai_compatible_chat",
+      "model_id": "REPLACE_ME_FRONTIER_MODEL_ID",
+      "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
+      "api_key_env": "GEMINI_API_KEY",
+      "reused_from_e1": false,
+      "max_retries": 2,
+      "timeout_s": 180,
+      "pricing_usd_per_1m": {
+        "input": null,
+        "cached_input": null,
+        "output": null
+      },
+      "notes": "Example base_url is Gemini's OpenAI-compatible endpoint. For OpenRouter/Anthropic/etc., change base_url, api_key_env, and model_id."
+    },
+    "M3": {
+      "experiment_group": "cross_provider",
+      "role": "Open-weight model (e.g., Kimi, Qwen, DeepSeek)",
+      "capability_tier": "open_weight",
+      "family": "REPLACE_ME (e.g., Kimi / Qwen / DeepSeek)",
+      "provider_mode": "openai_compatible_chat",
+      "model_id": "REPLACE_ME_OPEN_WEIGHT_MODEL_ID",
+      "base_url": "https://openrouter.ai/api/v1",
+      "api_key_env": "OPENROUTER_API_KEY",
+      "reused_from_e1": false,
+      "max_retries": 2,
+      "timeout_s": 180,
+      "pricing_usd_per_1m": {
+        "input": null,
+        "cached_input": null,
+        "output": null
+      },
+      "notes": "Works with OpenRouter, Together, Groq, vLLM, or local Ollama (e.g., http://localhost:11434/v1)."
+    },
+    "O1": {
+      "experiment_group": "openai_capability",
+      "role": "OpenAI lower-capacity / budget tier",
+      "capability_tier": "low",
+      "family": "OpenAI",
+      "provider_mode": "openai_responses",
+      "model_id": "gpt-5.4-mini",
+      "base_url": null,
+      "api_key_env": "OPENAI_API_KEY",
+      "reused_from_e1": false,
+      "max_retries": 2,
+      "timeout_s": 180,
+      "pricing_usd_per_1m": {
+        "input": null,
+        "cached_input": null,
+        "output": null
+      },
+      "notes": "Accepts temperature=0.0 on OpenAI Responses API."
+    },
+    "O2": {
+      "experiment_group": "openai_capability",
+      "role": "OpenAI mid / primary low-cost tier (= M1, reused from E1)",
+      "capability_tier": "mid",
+      "family": "OpenAI",
+      "provider_mode": "openai_responses",
+      "model_id": "gpt-6-luna",
+      "base_url": null,
+      "api_key_env": "OPENAI_API_KEY",
+      "reused_from_e1": true,
+      "max_retries": 2,
+      "timeout_s": 180,
+      "pricing_usd_per_1m": {
+        "input": null,
+        "cached_input": null,
+        "output": null
+      },
+      "notes": "Matches M1 and ablation_common.json (0 new runs when reusing E1). Reasoning-default: temperature omitted by openai_response.py."
+    },
+    "O3": {
+      "experiment_group": "openai_capability",
+      "role": "OpenAI high-capability / frontier tier",
+      "capability_tier": "frontier",
+      "family": "OpenAI",
+      "provider_mode": "openai_responses",
+      "model_id": "gpt-6.1-sol",
+      "base_url": null,
+      "api_key_env": "OPENAI_API_KEY",
+      "reused_from_e1": false,
+      "max_retries": 2,
+      "timeout_s": 240,
+      "pricing_usd_per_1m": {
+        "input": null,
+        "cached_input": null,
+        "output": null
+      },
+      "notes": "Reasoning-default: temperature omitted by openai_response.py. Measures marginal S1/S2 recall & precision gain over luna and 5.4-mini."
+    }
+  }
+}

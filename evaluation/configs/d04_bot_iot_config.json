@@ -1,0 +1,16 @@
+{
+  "dataset_name": "bot_iot",
+  "label_column": "attack",
+  "normal_labels": ["0"],
+  "attack_labels": ["1"],
+  "attack_label_mode": "explicit_attack_labels",
+  "ignored_columns": ["pkSeqID", "category", "subcategory"],
+  "auxiliary_stratification_columns": ["category"],
+  "non_numeric_policy": "encode_metadata",
+  "strip_column_names": true,
+  "delimiter": ",",
+  "dataset_display_name": "BoT-IoT (200k stratified)",
+  "dataset_description": "Stratified 200,000-row sample of the BoT-IoT Argus flow dataset preserving all Normal and Theft records and retaining seq, stime, ltime.",
+  "traffic_domain": "IoT botnet network traffic",
+  "label_description": "Binary label 'attack' (0=Normal, 1=Attack) with auxiliary 'category' column (DDoS, DoS, Reconnaissance, Theft, Normal)."
+}

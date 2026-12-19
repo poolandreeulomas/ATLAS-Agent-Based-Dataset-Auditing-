@@ -1,0 +1,9 @@
+{
+  "_comment": "Adapted for D11 (KDD Cup '99 10% with headers). No dst_port column (PortTest not applicable).",
+  "drop_fields": [],
+  "unique_fields": ["protocol_type", "service", "flag"],
+  "label_field": "label",
+  "benign_label": "normal",
+  "dst_port": null,
+  "ignore_ports": []
+}

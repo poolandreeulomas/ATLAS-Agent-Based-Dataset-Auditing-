@@ -1,0 +1,16 @@
+{
+  "dataset_name": "cic_iot_2023",
+  "label_column": "label",
+  "normal_labels": ["BenignTraffic"],
+  "attack_labels": [],
+  "attack_label_mode": "non_normal",
+  "ignored_columns": [],
+  "auxiliary_stratification_columns": [],
+  "non_numeric_policy": "encode_metadata",
+  "strip_column_names": true,
+  "delimiter": ",",
+  "dataset_display_name": "CIC-IoT-2023 (200k uniform)",
+  "dataset_description": "Uniform 200,000-row sample from CIC-IoT-2023 train.csv containing flow-window features and 34 IoT attack/benign classes.",
+  "traffic_domain": "IoT network traffic",
+  "label_description": "Multi-class labels: 'BenignTraffic' for normal traffic and specific IoT attack labels."
+}

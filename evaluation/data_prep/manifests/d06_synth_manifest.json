@@ -1,0 +1,95 @@
+{
+  "schema_version": "1.0",
+  "created_at_utc": "2026-12-18T17:31:44.338373+00:00",
+  "seed": 2027,
+  "d06_clean": {
+    "csv_path": "data/synthetic/clean_synth_nids.csv",
+    "csv_sha256": "82229a10869ba52c3cf2601219761193e3def3eaa35c18f72ce0c9177f65eae8",
+    "config_path": "evaluation/configs/d06_clean_synth_config.json",
+    "verification": {
+      "rows": 100000,
+      "features": 35,
+      "class_counts": {
+        "Attack_A": 25000,
+        "Attack_B": 25000,
+        "Attack_C": 25000,
+        "BENIGN": 25000
+      },
+      "nan_total": 0,
+      "inf_total": 0,
+      "exact_duplicate_rows": 0,
+      "min_feature_unique_values": 98559,
+      "max_abs_pairwise_correlation": 0.353922,
+      "max_abs_binary_label_correlation": 0.11221,
+      "binary_runs_z_score": -0.0337
+    }
+  },
+  "d06b_injected": {
+    "csv_path": "data/synthetic/synth_injected_nids.csv",
+    "csv_sha256": "465674c002cec75b9e6b13c3fe2e8a12665c8d5ab4a771c670b37816aa959d33",
+    "config_path": "evaluation/configs/d06_clean_synth_config.json",
+    "info": {
+      "rows": 75200,
+      "features": 35,
+      "class_counts": {
+        "Attack_A": 24968,
+        "Attack_B": 25030,
+        "Attack_C": 200,
+        "BENIGN": 25002
+      },
+      "exact_duplicate_rows": 15040,
+      "row_order_shuffled": true,
+      "seed": 2028,
+      "injections": [
+        {
+          "injection_id": "INJ-01",
+          "smell_family": "poor_data_diversity",
+          "description": "Exact duplicate rows (~20% of rows copied from existing non-Attack_C rows).",
+          "target_columns": [],
+          "duplicate_count": 15040,
+          "duplicate_ratio": 0.2
+        },
+        {
+          "injection_id": "INJ-02",
+          "smell_family": "poor_data_diversity",
+          "description": "Two constant (zero-variance) columns: f_34=0.0, f_35=1.0.",
+          "target_columns": [
+            "f_34",
+            "f_35"
+          ]
+        },
+        {
+          "injection_id": "INJ-03",
+          "smell_family": "highly_dependent_features",
+          "description": "Single-feature shortcut on f_33: N(0,1) for BENIGN vs N(4.5,1) for all attack classes.",
+          "target_columns": [
+            "f_33"
+          ]
+        },
+        {
+          "injection_id": "INJ-04",
+          "smell_family": "redundant_features",
+          "description": "Exact redundant column pair: f_32 == f_01 on 100% of rows.",
+          "target_columns": [
+            "f_01",
+            "f_32"
+          ]
+        },
+        {
+          "injection_id": "INJ-05",
+          "smell_family": "class_imbalance",
+          "description": "Severe class imbalance: Attack_C downsampled to 200 rows (125.2:1 ratio).",
+          "target_columns": [
+            "Label"
+          ],
+          "class_counts": {
+            "Attack_A": 24968,
+            "Attack_B": 25030,
+            "Attack_C": 200,
+            "BENIGN": 25002
+          }
+        }
+      ]
+    }
+  }
+}

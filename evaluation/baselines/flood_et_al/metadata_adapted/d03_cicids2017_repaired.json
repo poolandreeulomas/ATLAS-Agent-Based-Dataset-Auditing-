@@ -1,0 +1,11 @@
+{
+  "_comment": "Adapted from upstream metadata/cic/metadata.json for Improved CICIDS2017 Wednesday-WorkingHours.csv (D03). Column names match upstream exactly.",
+  "drop_fields": ["Flow ID", "Dst Port", "Timestamp", "Src Port", "Src IP", "Dst IP"],
+  "unique_fields": [],
+  "label_field": "Label",
+  "benign_label": "BENIGN",
+  "dst_port": "Dst Port",
+  "src_bytes": "Total Length of Fwd Packet",
+  "dst_bytes": "Total Length of Bwd Packet",
+  "ignore_ports": [0, 53, 67, 68, 111, 123, 161, 179, 389, 427, 520, 1723, 1900]
+}

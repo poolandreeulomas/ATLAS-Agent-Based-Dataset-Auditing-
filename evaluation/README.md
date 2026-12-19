@@ -8,7 +8,7 @@ This directory contains the evaluation infrastructure for ATLAS, covering both t
 evaluation/
 ├── configs/                        # Shared experiment manifests & dataset/schema mappings
 ├── catalogue/                      # E1: Frozen external reference catalogue, E1a/E1b guides, matching_log/
-├── datasets/                       # E1/E1c/E6: Sampling scripts, Clean-Synth-NIDS generator, L0 anonymizer, checksums
+├── data_prep/                      # E1/E1c/E6: Sampling scripts, Clean-Synth-NIDS generator, L0 anonymizer, checksums
 ├── baselines/                      # E3: Non-LLM baselines
 │   ├── flood_et_al/                # E3a: Flood et al. (EuroS&P 2024) CSV-only heuristics (fetch_upstream.py + adapted metadata)
 │   └── deterministic_pipeline/     # E3b: Fixed non-adaptive sweep of ATLAS's deterministic tools

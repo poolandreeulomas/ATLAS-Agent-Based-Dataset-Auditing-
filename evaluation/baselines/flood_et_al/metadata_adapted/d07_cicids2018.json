@@ -1,0 +1,9 @@
+{
+  "_comment": "Adapted for D07 (CSE-CIC-IDS2018 cleaned ML parquet variant). Timestamp and Dst Port are absent (PortTest not applicable).",
+  "drop_fields": [],
+  "unique_fields": [],
+  "label_field": "Label",
+  "benign_label": "Benign",
+  "dst_port": null,
+  "ignore_ports": [0, 53, 67, 68, 111, 123, 161, 179, 389, 427, 520, 1723, 1900]
+}

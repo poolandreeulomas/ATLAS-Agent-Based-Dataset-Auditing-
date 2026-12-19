@@ -1,0 +1,16 @@
+{
+  "dataset_name": "cic_ids_2017_repaired",
+  "label_column": "Label",
+  "normal_labels": ["BENIGN"],
+  "attack_labels": [],
+  "attack_label_mode": "non_normal",
+  "ignored_columns": ["Flow ID", "Src IP", "Dst IP", "Src Port", "Timestamp"],
+  "auxiliary_stratification_columns": [],
+  "non_numeric_policy": "encode_metadata",
+  "strip_column_names": true,
+  "delimiter": ",",
+  "dataset_display_name": "Improved CICIDS2017 (Wednesday)",
+  "dataset_description": "Reconstructed CICIDS2017 Wednesday partition (Engelen et al., WTMC 2021) fixing CICFlowMeter extractor bugs.",
+  "traffic_domain": "enterprise network traffic",
+  "label_description": "Multi-class labels: 'BENIGN' for normal traffic and specific attack names for malicious traffic."
+}

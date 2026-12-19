@@ -1,0 +1,9 @@
+{
+  "_comment": "Adapted for D10 (NF-BoT-IoT-v2 200k stratified sample).",
+  "drop_fields": ["L4_SRC_PORT", "L4_DST_PORT", "Label"],
+  "unique_fields": [],
+  "label_field": "Attack",
+  "benign_label": "Benign",
+  "dst_port": "L4_DST_PORT",
+  "ignore_ports": [0, 53, 111, 179, 520, -1]
+}

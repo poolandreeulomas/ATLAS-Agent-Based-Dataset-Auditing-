@@ -1,0 +1,16 @@
+{
+  "dataset_name": "cse_cic_ids_2018",
+  "label_column": "Label",
+  "normal_labels": ["Benign"],
+  "attack_labels": [],
+  "attack_label_mode": "non_normal",
+  "ignored_columns": [],
+  "auxiliary_stratification_columns": [],
+  "non_numeric_policy": "encode_metadata",
+  "strip_column_names": true,
+  "delimiter": ",",
+  "dataset_display_name": "CSE-CIC-IDS2018 (200k stratified, cleaned ML variant)",
+  "dataset_description": "Stratified 200,000-row sample across the 10 CSE-CIC-IDS2018 parquet partitions (Timestamp and Dst Port absent in source release).",
+  "traffic_domain": "enterprise network traffic",
+  "label_description": "Multi-class labels: 'Benign' for normal traffic and specific attack names for malicious traffic."
+}

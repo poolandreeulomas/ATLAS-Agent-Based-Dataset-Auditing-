@@ -1,0 +1,9 @@
+{
+  "_comment": "Adapted for D08 (CIC-IoT-2023 200k uniform sample). No dst_port column (PortTest not applicable).",
+  "drop_fields": [],
+  "unique_fields": [],
+  "label_field": "label",
+  "benign_label": "BenignTraffic",
+  "dst_port": null,
+  "ignore_ports": []
+}

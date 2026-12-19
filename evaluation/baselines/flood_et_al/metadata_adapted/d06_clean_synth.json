@@ -1,0 +1,9 @@
+{
+  "_comment": "Adapted for D06 (Clean-Synth-NIDS) and D06b (Synth-Injected-NIDS). No dst_port column (PortTest not applicable).",
+  "drop_fields": [],
+  "unique_fields": [],
+  "label_field": "Label",
+  "benign_label": "BENIGN",
+  "dst_port": null,
+  "ignore_ports": []
+}

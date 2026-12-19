@@ -1,0 +1,16 @@
+{
+  "dataset_name": "nsl_kdd_train",
+  "label_column": "label",
+  "normal_labels": ["normal"],
+  "attack_labels": [],
+  "attack_label_mode": "non_normal",
+  "ignored_columns": ["difficulty"],
+  "auxiliary_stratification_columns": [],
+  "non_numeric_policy": "encode_metadata",
+  "strip_column_names": true,
+  "delimiter": ",",
+  "dataset_display_name": "NSL-KDD (KDDTrain+)",
+  "dataset_description": "Full NSL-KDD KDDTrain+ (125,973 rows) with official headers (Differential Pair B — deduplicated counterpart to KDD99).",
+  "traffic_domain": "network intrusion benchmark traffic",
+  "label_description": "Multi-class labels: 'normal' for benign traffic and attack type names."
+}

@@ -1,0 +1,16 @@
+{
+  "dataset_name": "nf_bot_iot_v2",
+  "label_column": "Label",
+  "normal_labels": ["0"],
+  "attack_labels": ["1"],
+  "attack_label_mode": "explicit_attack_labels",
+  "ignored_columns": ["Attack"],
+  "auxiliary_stratification_columns": ["Attack"],
+  "non_numeric_policy": "encode_metadata",
+  "strip_column_names": true,
+  "delimiter": ",",
+  "dataset_display_name": "NF-BoT-IoT-v2 (200k stratified)",
+  "dataset_description": "Stratified 200,000-row sample of NF-BoT-IoT-v2 NetFlow features preserving all Theft flows.",
+  "traffic_domain": "IoT NetFlow network traffic",
+  "label_description": "Binary label (0=Benign, 1=Attack) with auxiliary multi-class 'Attack' column."
+}

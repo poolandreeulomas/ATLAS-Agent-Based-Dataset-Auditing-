@@ -1,0 +1,16 @@
+{
+  "dataset_name": "ton_iot",
+  "label_column": "label",
+  "normal_labels": ["0"],
+  "attack_labels": ["1"],
+  "attack_label_mode": "explicit_attack_labels",
+  "ignored_columns": ["type"],
+  "auxiliary_stratification_columns": ["type"],
+  "non_numeric_policy": "encode_metadata",
+  "strip_column_names": true,
+  "delimiter": ",",
+  "dataset_display_name": "ToN-IoT (Train_Test_Network)",
+  "dataset_description": "ToN-IoT Zeek/Bro network flow benchmark (211,043 rows) with protocol-specific dns/ssl/http/weird fields and 10 traffic classes.",
+  "traffic_domain": "IoT/IIoT network traffic",
+  "label_description": "Binary label (0=normal, 1=attack) with auxiliary 10-class 'type' column."
+}

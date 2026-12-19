@@ -14,20 +14,10 @@ venv/
 !.env.example
 
 # Raw dataset files (keep directory structure & .gitkeep)
-data/**/*.csv
-data/**/*.tsv
-data/**/*.tab
-data/**/*.parquet
-data/**/*.zip
-data/**/*.tar*
-data/**/*.pcap
-data/*.csv
-data/*.tsv
-data/*.tab
-data/*.parquet
-data/*.zip
-data/*.tar*
-data/*.pcap
+data/**/*
+!data/**/
+!data/**/.gitkeep
+!data/README.md
 
 # Persisted audit runs & legacy logs
 runs/
@@ -46,6 +36,7 @@ paper/**/*.synctex.gz
 paper/**/*.out
 paper/**/*.bbl
 paper/**/*.blg
+paper/refs/
 
 # OS & editor files
 .DS_Store

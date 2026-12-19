@@ -1,0 +1,9 @@
+{
+  "_comment": "Adapted for D09 (CTU-13 Scenario 1 Neris 200k sample). Uses coarse Label_coarse (Normal/Background/Botnet) with fine-grained Label dropped.",
+  "drop_fields": ["StartTime", "SrcAddr", "Sport", "DstAddr", "Dport", "Dir", "Label"],
+  "unique_fields": ["Proto", "State"],
+  "label_field": "Label_coarse",
+  "benign_label": "Normal",
+  "dst_port": "Dport",
+  "ignore_ports": [0, 53, 67, 68, 111, 123, 161, 179, 389, 427, 520, 1723, 1900]
+}

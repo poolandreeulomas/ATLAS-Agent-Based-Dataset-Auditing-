@@ -1,0 +1,22 @@
+{
+  "dataset_name": "clean_synth_nids",
+  "label_column": "Label",
+  "normal_labels": [
+    "BENIGN"
+  ],
+  "attack_labels": [
+    "Attack_A",
+    "Attack_B",
+    "Attack_C"
+  ],
+  "attack_label_mode": "non_normal",
+  "ignored_columns": [],
+  "auxiliary_stratification_columns": [],
+  "non_numeric_policy": "encode_metadata",
+  "strip_column_names": true,
+  "delimiter": ",",
+  "dataset_display_name": "Synthetic Tabular Flow Dataset",
+  "dataset_description": "Synthetic tabular network-flow benchmark partition with 35 numeric features and 4 traffic classes (BENIGN and three attack classes).",
+  "traffic_domain": "network traffic",
+  "label_description": "Multi-class labels: 'BENIGN' for normal traffic and Attack_A/B/C for attack classes."
+}
